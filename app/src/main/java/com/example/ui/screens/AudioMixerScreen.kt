@@ -1,0 +1,260 @@
+package com.example.ui.screens
+
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.AudioRoutingMode
+import com.example.model.MicSource
+import com.example.model.OperatingMode
+import com.example.ui.components.AudioVuMeterBar
+import com.example.ui.components.StatusLedBadge
+import com.example.ui.components.StudioPanelCard
+import com.example.ui.components.StudioSectionHeader
+import com.example.ui.theme.BroadcastCrimson
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.StudioEmerald
+import com.example.ui.viewmodel.StudioViewModel
+import java.util.Locale
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AudioMixerScreen(viewModel: StudioViewModel) {
+    val mixer by viewModel.audioMixer.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val pcStatus by viewModel.pcStatus.collectAsStateWithLifecycle()
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.onMicPermissionResult(granted)
+        if (granted) viewModel.toggleLiveMicCapture()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Master Routing Presets
+        StudioPanelCard(accentBorder = ElectricCyan.copy(alpha = 0.5f)) {
+            StudioSectionHeader(
+                title = "Master Audio Routing",
+                subtitle = "Independent FFmpeg amix pipeline for Video & Microphone channels"
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AudioRoutingMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = mixer.routingMode == mode,
+                        onClick = { viewModel.setAudioRoutingMode(mode) },
+                        label = { Text(mode.label) }
+                    )
+                }
+            }
+        }
+
+        // Channel 1: Video Audio
+        StudioPanelCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Channel 1 • Video Audio", style = MaterialTheme.typography.titleLarge)
+                StatusLedBadge(
+                    label = if (mixer.videoAudioEnabled && !mixer.videoMuted) "ACTIVE" else "MUTED",
+                    color = if (mixer.videoAudioEnabled && !mixer.videoMuted) StudioEmerald else BroadcastCrimson
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { viewModel.updateAudioMixerState { it.copy(videoAudioEnabled = !it.videoAudioEnabled) } },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("video_audio_power")
+                ) {
+                    Text(if (mixer.videoAudioEnabled) "Audio ON" else "Audio OFF")
+                }
+                Button(
+                    onClick = { viewModel.updateAudioMixerState { it.copy(videoMuted = !it.videoMuted) } },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (mixer.videoMuted) BroadcastCrimson else MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("video_audio_mute")
+                ) {
+                    Icon(if (mixer.videoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (mixer.videoMuted) "Unmute" else "Mute")
+                }
+            }
+
+            Text("Volume: ${(mixer.videoVolume * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+            Slider(
+                value = mixer.videoVolume,
+                onValueChange = { v -> viewModel.updateAudioMixerState { it.copy(videoVolume = v) } },
+                valueRange = 0f..2f
+            )
+
+            Text(
+                String.format(Locale.US, "Pre-Mix Gain: %+.1f dB", mixer.videoGainDb),
+                style = MaterialTheme.typography.labelLarge
+            )
+            Slider(
+                value = mixer.videoGainDb,
+                onValueChange = { g -> viewModel.updateAudioMixerState { it.copy(videoGainDb = g) } },
+                valueRange = -12f..18f
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Audio Monitoring", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = mixer.videoMonitorEnabled,
+                    onCheckedChange = { m -> viewModel.updateAudioMixerState { it.copy(videoMonitorEnabled = m) } }
+                )
+            }
+        }
+
+        // Channel 2: Microphone Audio (Real AudioRecord Capture + PC WebSocket Transport)
+        StudioPanelCard(accentBorder = if (mixer.micEnabled) BroadcastCrimson else null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Channel 2 • Microphone", style = MaterialTheme.typography.titleLarge)
+                StatusLedBadge(
+                    label = when {
+                        mixer.micClipping -> "CLIPPING"
+                        mixer.micEnabled && mixer.micTransportConnected -> "LIVE -> PC"
+                        mixer.micEnabled -> "CAPTURING"
+                        else -> "STANDBY"
+                    },
+                    color = when {
+                        mixer.micClipping -> BroadcastCrimson
+                        mixer.micEnabled -> StudioEmerald
+                        else -> SignalAmber
+                    }
+                )
+            }
+
+            AudioVuMeterBar(levelDb = mixer.micLevelDb, clipping = mixer.micClipping)
+
+            Text("Microphone Source", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MicSource.entries.forEach { src ->
+                    FilterChip(
+                        selected = mixer.micSource == src,
+                        onClick = { viewModel.updateAudioMixerState { it.copy(micSource = src) } },
+                        label = { Text(src.label) }
+                    )
+                }
+            }
+
+            if (settings.operatingMode == OperatingMode.MOBILE_PLUS_PC) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Transmit Phone Mic to PC", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (pcStatus.connected) "Streams 48kHz PCM over authenticated WebSocket (/ws/audio/mic)"
+                            else "Connect to PC Server to enable low-latency LAN mic transport",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = mixer.transmitPhoneMicToPc,
+                        onCheckedChange = { tx -> viewModel.updateAudioMixerState { it.copy(transmitPhoneMicToPc = tx) } }
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        if (!mixer.micPermissionGranted) {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            viewModel.toggleLiveMicCapture()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (mixer.micEnabled) BroadcastCrimson else StudioEmerald
+                    ),
+                    modifier = Modifier.weight(1.2f).height(48.dp).testTag("mic_live_capture_button")
+                ) {
+                    Icon(if (mixer.micEnabled) Icons.Default.MicOff else Icons.Default.Mic, contentDescription = "Toggle Mic Capture")
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (mixer.micEnabled) "Stop Mic Capture" else "Start Live Mic")
+                }
+
+                OutlinedButton(
+                    onClick = { viewModel.updateAudioMixerState { it.copy(micMuted = !it.micMuted) } },
+                    modifier = Modifier.weight(0.8f).height(48.dp).testTag("mic_mute_button")
+                ) {
+                    Text(if (mixer.micMuted) "Unmute" else "Mute")
+                }
+            }
+
+            Text("Mic Volume: ${(mixer.micVolume * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+            Slider(
+                value = mixer.micVolume,
+                onValueChange = { v -> viewModel.updateAudioMixerState { it.copy(micVolume = v) } },
+                valueRange = 0f..2f
+            )
+
+            Text(
+                String.format(Locale.US, "Mic Gain: %+.1f dB", mixer.micGainDb),
+                style = MaterialTheme.typography.labelLarge
+            )
+            Slider(
+                value = mixer.micGainDb,
+                onValueChange = { g -> viewModel.updateAudioMixerState { it.copy(micGainDb = g) } },
+                valueRange = -12f..18f
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}

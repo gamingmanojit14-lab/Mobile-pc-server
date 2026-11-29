@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">LoopCast Studio</string>
+    <string name="studio_tagline">Professional Streaming &amp; Media Processing Platform</string>
+    <string name="mode_mobile_title">Android + Termux (Existing)</string>
+    <string name="mode_mobile_desc">Use your existing Termux workstation for streaming, conversion, and yt-dlp downloads.</string>
+    <string name="mode_builtin_title">Android Built-in Engine</string>
+    <string name="mode_builtin_desc">Self-contained app-private processing environment with zero Termux dependency.</string>
+    <string name="mode_pc_title">Android + PC Server</string>
+    <string name="mode_pc_desc">Connect your computer over LAN with PC-side approval and real-time progress sync.</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_streaming">Live Stream</string>
+    <string name="nav_playlist">Playlists</string>
+    <string name="nav_downloader">Downloader</string>
+    <string name="nav_audio_mixer">Audio Mixer</string>
+    <string name="nav_converter">Converter</string>
+    <string name="nav_recording">Recording</string>
+    <string name="nav_tasks">Task Manager</string>
+    <string name="nav_remote_pc">Remote PC</string>
+    <string name="nav_environments">Environments</string>
+    <string name="nav_engine">Engine Manager</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+    <string name="fgs_channel_name">LoopCast Studio Active Engine</string>
+    <string name="fgs_channel_desc">Persistent status for active streaming, recording, audio capture, and LAN media tasks.</string>
+    <string name="error_invalid_url">Enter a valid http://, https://, rtmp://, or rtmps:// URL.</string>
+    <string name="error_termux_missing">Termux is not installed. Install Termux (F-Droid build) or switch to Android Built-in Engine.</string>
+    <string name="error_pc_disconnected">No authenticated PC server is connected. Connect a paired PC in Remote PC or switch to an Android mode.</string>
+    <string name="action_start_stream">Start Stream</string>
+    <string name="action_stop_stream">Stop Stream</string>
+    <string name="action_restart_stream">Restart Stream</string>
+    <string name="action_start_recording">Start Recording</string>
+    <string name="action_stop_recording">Stop Recording</string>
+</resources>

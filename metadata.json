@@ -1,0 +1,6 @@
+{
+  "name": "LoopCast Studio",
+  "description": "Dual-mode live streaming, continuous video looping, audio mixing, media downloader, and remote PC processing studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
