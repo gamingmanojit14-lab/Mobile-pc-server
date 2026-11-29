@@ -310,173 +310,236 @@ class BuiltInAndroidEngine(
         val cancelFlag = AtomicBoolean(false)
         cancelledTasks[taskId] = cancelFlag
 
-        val resolvedUrl = mediaExtractor.resolveDirectStreamUrl(plan.ytDlpFormatSelector, plan.url)
-        if (!InputValidator.isValidDownloadUrl(resolvedUrl)) {
+        onProgress(
+            ActiveDownloadProgress(
+                taskId = taskId,
+                title = plan.title,
+                url = plan.url,
+                mode = plan.mode,
+                resolutionLabel = plan.resolutionLabel,
+                stage = "Resolving stream URL via Built-in Engine",
+                progressPercent = 0f,
+                totalBytes = plan.expectedSizeBytes ?: 0L
+            )
+        )
+
+        val resolvedResult = mediaExtractor.resolvePlanStreams(plan)
+        if (resolvedResult is EngineResult.Failure) {
+            cancelledTasks.remove(taskId)
+            return@withContext resolvedResult
+        }
+        val streams = (resolvedResult as EngineResult.Success).data
+        val effectivePlan = streams.effectivePlan
+
+        if (!InputValidator.isValidDownloadUrl(streams.primary.url)) {
             cancelledTasks.remove(taskId)
             return@withContext EngineResult.Failure("Invalid download stream URL.")
         }
 
-        val estimatedRequired = (plan.expectedSizeBytes ?: 25L * 1024L * 1024L)
+        val estimatedRequired = (effectivePlan.expectedSizeBytes ?: 25L * 1024L * 1024L)
         if (!storageManager.hasSufficientSpace(estimatedRequired)) {
             cancelledTasks.remove(taskId)
             return@withContext EngineResult.Failure(
-                "Insufficient internal storage space to download '${plan.title}' safely."
+                "Insufficient internal storage space to download '${effectivePlan.title}' safely."
             )
         }
 
         val rawPartFile = storageManager.createStagingPartFile("${taskId}_raw")
+        val videoPartFile = storageManager.createStagingPartFile("${taskId}_vid")
+        val audioPartFile = storageManager.createStagingPartFile("${taskId}_aud")
         val finalPartFile = storageManager.createStagingPartFile(taskId)
 
         try {
-            onProgress(
-                ActiveDownloadProgress(
+            var targetExt = effectivePlan.targetExtension.lowercase(Locale.US)
+            val secondaryAudio = streams.secondaryAudio
+
+            if (secondaryAudio != null && effectivePlan.mode == DownloadMode.VIDEO_AUDIO) {
+                // Two-stream adaptive download: Video track (0..65%) + Audio track (65..92%) + MediaMuxer merge
+                val vidRes = downloadStreamTarget(
                     taskId = taskId,
-                    title = plan.title,
-                    url = plan.url,
-                    mode = plan.mode,
-                    resolutionLabel = plan.resolutionLabel,
-                    stage = "Downloading via Built-in Engine",
-                    progressPercent = 0f,
-                    totalBytes = plan.expectedSizeBytes ?: 0L
+                    target = streams.primary,
+                    destFile = videoPartFile,
+                    plan = effectivePlan,
+                    stageLabel = "Downloading video track (${effectivePlan.resolutionLabel})",
+                    pctStart = 0f,
+                    pctEnd = 65f,
+                    cancelFlag = cancelFlag,
+                    onProgress = onProgress
                 )
-            )
+                if (vidRes is EngineResult.Failure) return@withContext vidRes
+                if (cancelFlag.get()) return@withContext EngineResult.Failure("Download cancelled by user.")
 
-            val request = Request.Builder()
-                .url(resolvedUrl)
-                .header("User-Agent", "LoopCastStudio-BuiltIn/1.0 (Android)")
-                .get()
-                .build()
-            val call = downloadClient.newCall(request)
-            activeCalls[taskId] = call
+                val audRes = downloadStreamTarget(
+                    taskId = taskId,
+                    target = secondaryAudio,
+                    destFile = audioPartFile,
+                    plan = effectivePlan,
+                    stageLabel = "Downloading audio track",
+                    pctStart = 65f,
+                    pctEnd = 92f,
+                    cancelFlag = cancelFlag,
+                    onProgress = onProgress
+                )
+                if (audRes is EngineResult.Failure) return@withContext audRes
+                if (cancelFlag.get()) return@withContext EngineResult.Failure("Download cancelled by user.")
 
-            val startMs = System.currentTimeMillis()
-            var totalBytes = plan.expectedSizeBytes ?: 0L
-            var downloadedBytes = 0L
+                val totalDownloaded = videoPartFile.length() + audioPartFile.length()
+                onProgress(
+                    ActiveDownloadProgress(
+                        taskId = taskId,
+                        title = effectivePlan.title,
+                        url = effectivePlan.url,
+                        mode = effectivePlan.mode,
+                        resolutionLabel = effectivePlan.resolutionLabel,
+                        stage = "Merging video + audio (MediaMuxer)",
+                        progressPercent = 95f,
+                        downloadedBytes = totalDownloaded,
+                        totalBytes = totalDownloaded
+                    )
+                )
 
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
+                val preferWebm = targetExt == "webm"
+                val muxed = BuiltInMediaProcessor.muxVideoAndAudio(
+                    videoFile = videoPartFile,
+                    audioFile = audioPartFile,
+                    outputFile = finalPartFile,
+                    preferWebm = preferWebm
+                )
+                if (muxed.isSuccess) {
+                    targetExt = if (preferWebm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) "webm" else "mp4"
+                } else {
+                    // Fallback: keep video track if muxing failed cleanly rather than failing silently, or report error
                     return@withContext EngineResult.Failure(
-                        "Download HTTP ${response.code} from stream server."
+                        "Failed to merge video and audio tracks: ${muxed.exceptionOrNull()?.message ?: "Muxer error"}"
                     )
                 }
-                val contentLength = response.body?.contentLength()?.takeIf { it > 0L }
-                if (contentLength != null) totalBytes = contentLength
-                val bodyStream = response.body?.byteStream()
-                    ?: return@withContext EngineResult.Failure("Empty media stream response.")
+            } else {
+                val dlRes = downloadStreamTarget(
+                    taskId = taskId,
+                    target = streams.primary,
+                    destFile = rawPartFile,
+                    plan = effectivePlan,
+                    stageLabel = if (effectivePlan.mode == DownloadMode.AUDIO_ONLY) "Downloading audio stream" else "Downloading video stream",
+                    pctStart = 0f,
+                    pctEnd = 92f,
+                    cancelFlag = cancelFlag,
+                    onProgress = onProgress
+                )
+                if (dlRes is EngineResult.Failure) return@withContext dlRes
+                if (cancelFlag.get()) return@withContext EngineResult.Failure("Download cancelled by user.")
 
-                FileOutputStream(rawPartFile).use { out ->
-                    val buffer = ByteArray(64 * 1024)
-                    var lastEmit = 0L
-                    while (true) {
-                        if (cancelFlag.get()) {
-                            return@withContext EngineResult.Failure("Download cancelled by user.")
-                        }
-                        val read = bodyStream.read(buffer)
-                        if (read <= 0) break
-                        out.write(buffer, 0, read)
-                        downloadedBytes += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 200L || (totalBytes > 0L && downloadedBytes >= totalBytes)) {
-                            val elapsedSec = ((now - startMs).coerceAtLeast(1L)) / 1000.0
-                            val speed = (downloadedBytes / elapsedSec).toLong()
-                            val pct = if (totalBytes > 0L) ((downloadedBytes.toFloat() / totalBytes.toFloat()) * 100f).coerceIn(0f, 99f) else 0f
-                            val eta = if (totalBytes > downloadedBytes && speed > 0L) (totalBytes - downloadedBytes) / speed else -1L
+                val downloadedBytes = rawPartFile.length()
+                val wasHlsTs = (dlRes as EngineResult.Success).data == "ts"
+
+                if (wasHlsTs) {
+                    onProgress(
+                        ActiveDownloadProgress(
+                            taskId = taskId,
+                            title = effectivePlan.title,
+                            url = effectivePlan.url,
+                            mode = effectivePlan.mode,
+                            resolutionLabel = effectivePlan.resolutionLabel,
+                            stage = "Remuxing HLS stream to MP4",
+                            progressPercent = 96f,
+                            downloadedBytes = downloadedBytes,
+                            totalBytes = downloadedBytes
+                        )
+                    )
+                    val remuxed = BuiltInMediaProcessor.runMedia3Transform(
+                        context = context,
+                        inputUri = Uri.fromFile(rawPartFile),
+                        outputFile = finalPartFile,
+                        targetResolution = "source",
+                        codec = "h264",
+                        extractAudioOnly = effectivePlan.mode == DownloadMode.AUDIO_ONLY,
+                        onProgress = {}
+                    )
+                    if (remuxed.isSuccess) {
+                        targetExt = if (effectivePlan.mode == DownloadMode.AUDIO_ONLY) "m4a" else "mp4"
+                    } else {
+                        rawPartFile.copyTo(finalPartFile, overwrite = true)
+                        targetExt = "ts"
+                    }
+                    runCatching { rawPartFile.delete() }
+                } else {
+                    when (effectivePlan.mode) {
+                        DownloadMode.VIDEO_ONLY -> {
                             onProgress(
                                 ActiveDownloadProgress(
                                     taskId = taskId,
-                                    title = plan.title,
-                                    url = plan.url,
-                                    mode = plan.mode,
-                                    resolutionLabel = plan.resolutionLabel,
-                                    stage = if (plan.mode == DownloadMode.AUDIO_ONLY) "Downloading audio stream" else "Downloading video stream",
-                                    progressPercent = pct,
+                                    title = effectivePlan.title,
+                                    url = effectivePlan.url,
+                                    mode = effectivePlan.mode,
+                                    resolutionLabel = effectivePlan.resolutionLabel,
+                                    stage = "Preparing video-only track",
+                                    progressPercent = 96f,
                                     downloadedBytes = downloadedBytes,
-                                    totalBytes = totalBytes,
-                                    speedBytesPerSec = speed,
-                                    etaSeconds = eta
+                                    totalBytes = downloadedBytes
                                 )
                             )
-                            lastEmit = now
+                            val stripped = BuiltInMediaProcessor.stripAudioToVideoOnly(rawPartFile, finalPartFile)
+                            if (stripped.isFailure) {
+                                rawPartFile.copyTo(finalPartFile, overwrite = true)
+                            } else {
+                                targetExt = "mp4"
+                            }
+                            runCatching { rawPartFile.delete() }
+                        }
+                        DownloadMode.AUDIO_ONLY -> {
+                            onProgress(
+                                ActiveDownloadProgress(
+                                    taskId = taskId,
+                                    title = effectivePlan.title,
+                                    url = effectivePlan.url,
+                                    mode = effectivePlan.mode,
+                                    resolutionLabel = effectivePlan.resolutionLabel,
+                                    stage = "Preparing audio track",
+                                    progressPercent = 96f,
+                                    downloadedBytes = downloadedBytes,
+                                    totalBytes = downloadedBytes
+                                )
+                            )
+                            val rawHeader = ByteArray(12).also { buf ->
+                                runCatching { rawPartFile.inputStream().use { it.read(buf) } }
+                            }
+                            val alreadyAudio = PersonalMediaStorageManager.hasRecognizedMediaSignature(rawHeader, 12, targetExt)
+                            if (alreadyAudio && (targetExt == "mp3" || targetExt == "opus" || targetExt == "m4a" || targetExt == "webm")) {
+                                if (!rawPartFile.renameTo(finalPartFile)) {
+                                    rawPartFile.copyTo(finalPartFile, overwrite = true)
+                                    runCatching { rawPartFile.delete() }
+                                }
+                            } else {
+                                val extracted = BuiltInMediaProcessor.extractAudioTrack(
+                                    context = context,
+                                    inputFile = rawPartFile,
+                                    outputFile = finalPartFile,
+                                    targetExtension = "m4a"
+                                )
+                                if (extracted.isSuccess) {
+                                    targetExt = "m4a"
+                                } else {
+                                    rawPartFile.copyTo(finalPartFile, overwrite = true)
+                                }
+                                runCatching { rawPartFile.delete() }
+                            }
+                        }
+                        DownloadMode.VIDEO_AUDIO -> {
+                            if (!rawPartFile.renameTo(finalPartFile)) {
+                                rawPartFile.copyTo(finalPartFile, overwrite = true)
+                                runCatching { rawPartFile.delete() }
+                            }
                         }
                     }
-                }
-            }
-
-            if (cancelFlag.get()) {
-                return@withContext EngineResult.Failure("Download cancelled by user.")
-            }
-
-            // Post-process in app-private storage using Android MediaExtractor/Muxer/Media3
-            var targetExt = plan.targetExtension.lowercase(Locale.US)
-            when (plan.mode) {
-                DownloadMode.VIDEO_ONLY -> {
-                    onProgress(
-                        ActiveDownloadProgress(
-                            taskId = taskId,
-                            title = plan.title,
-                            url = plan.url,
-                            mode = plan.mode,
-                            resolutionLabel = plan.resolutionLabel,
-                            stage = "Removing audio track (MediaMuxer)",
-                            progressPercent = 96f,
-                            downloadedBytes = downloadedBytes,
-                            totalBytes = downloadedBytes
-                        )
-                    )
-                    val stripped = BuiltInMediaProcessor.stripAudioToVideoOnly(rawPartFile, finalPartFile)
-                    if (stripped.isFailure) {
-                        rawPartFile.copyTo(finalPartFile, overwrite = true)
-                    }
-                    runCatching { rawPartFile.delete() }
-                    targetExt = "mp4"
-                }
-                DownloadMode.AUDIO_ONLY -> {
-                    onProgress(
-                        ActiveDownloadProgress(
-                            taskId = taskId,
-                            title = plan.title,
-                            url = plan.url,
-                            mode = plan.mode,
-                            resolutionLabel = plan.resolutionLabel,
-                            stage = "Extracting audio track",
-                            progressPercent = 96f,
-                            downloadedBytes = downloadedBytes,
-                            totalBytes = downloadedBytes
-                        )
-                    )
-                    val rawHeader = ByteArray(12).also { buf ->
-                        runCatching { rawPartFile.inputStream().use { it.read(buf) } }
-                    }
-                    val alreadyAudio = PersonalMediaStorageManager.hasRecognizedMediaSignature(rawHeader, 12, targetExt)
-                    if (alreadyAudio && (targetExt == "mp3" || targetExt == "opus" || targetExt == "m4a")) {
-                        rawPartFile.renameTo(finalPartFile)
-                    } else {
-                        val extracted = BuiltInMediaProcessor.extractAudioTrack(
-                            context = context,
-                            inputFile = rawPartFile,
-                            outputFile = finalPartFile,
-                            targetExtension = "m4a"
-                        )
-                        if (extracted.isSuccess) {
-                            targetExt = "m4a"
-                        } else {
-                            rawPartFile.copyTo(finalPartFile, overwrite = true)
-                        }
-                        runCatching { rawPartFile.delete() }
-                    }
-                }
-                DownloadMode.VIDEO_AUDIO -> {
-                    rawPartFile.renameTo(finalPartFile)
                 }
             }
 
             onProgress(
                 ActiveDownloadProgress(
                     taskId = taskId,
-                    title = plan.title,
-                    url = plan.url,
-                    mode = plan.mode,
-                    resolutionLabel = plan.resolutionLabel,
+                    title = effectivePlan.title,
+                    url = effectivePlan.url,
+                    mode = effectivePlan.mode,
+                    resolutionLabel = effectivePlan.resolutionLabel,
                     stage = "Verifying media integrity",
                     progressPercent = 99f,
                     downloadedBytes = finalPartFile.length(),
@@ -486,7 +549,7 @@ class BuiltInAndroidEngine(
 
             val (savedFile, verification) = storageManager.promoteStagingFileToLibrary(
                 stagingPartFile = finalPartFile,
-                desiredTitle = plan.title,
+                desiredTitle = effectivePlan.title,
                 extension = targetExt
             )
             if (savedFile == null || !verification.isValid) {
@@ -502,8 +565,8 @@ class BuiltInAndroidEngine(
                     localFilePath = savedFile.absolutePath,
                     fileSizeBytes = verification.fileSizeBytes,
                     formatExt = savedFile.extension.ifBlank { targetExt },
-                    resolutionLabel = verification.detectedResolution ?: plan.resolutionLabel,
-                    durationSeconds = verification.detectedDurationSeconds ?: plan.durationSeconds,
+                    resolutionLabel = verification.detectedResolution ?: effectivePlan.resolutionLabel,
+                    durationSeconds = verification.detectedDurationSeconds ?: effectivePlan.durationSeconds,
                     sha256Checksum = verification.sha256Hex,
                     isVerifiedPlayable = true
                 ),
@@ -511,6 +574,8 @@ class BuiltInAndroidEngine(
             )
         } catch (t: Throwable) {
             runCatching { rawPartFile.delete() }
+            runCatching { videoPartFile.delete() }
+            runCatching { audioPartFile.delete() }
             runCatching { finalPartFile.delete() }
             val msg = if (cancelFlag.get()) "Download cancelled by user." else "Built-in download error: ${t.message}"
             EngineResult.Failure(msg)
@@ -518,7 +583,204 @@ class BuiltInAndroidEngine(
             activeCalls.remove(taskId)
             cancelledTasks.remove(taskId)
             runCatching { rawPartFile.delete() }
+            runCatching { videoPartFile.delete() }
+            runCatching { audioPartFile.delete() }
         }
+    }
+
+    private fun downloadStreamTarget(
+        taskId: String,
+        target: ResolvedStreamTarget,
+        destFile: File,
+        plan: ResolvedDownloadPlan,
+        stageLabel: String,
+        pctStart: Float,
+        pctEnd: Float,
+        cancelFlag: AtomicBoolean,
+        onProgress: (ActiveDownloadProgress) -> Unit
+    ): EngineResult<String> {
+        val request = Request.Builder()
+            .url(target.url)
+            .header("User-Agent", target.userAgent)
+            .get()
+            .build()
+        val call = downloadClient.newCall(request)
+        activeCalls[taskId] = call
+
+        val startMs = System.currentTimeMillis()
+        var totalBytes = plan.expectedSizeBytes ?: 0L
+        var downloadedBytes = 0L
+
+        call.execute().use { response ->
+            if (!response.isSuccessful) {
+                return EngineResult.Failure("Download HTTP ${response.code} from stream server.")
+            }
+            val ctype = response.header("Content-Type").orEmpty().lowercase(Locale.US)
+            if (target.url.substringBefore('?').lowercase(Locale.US).endsWith(".m3u8") ||
+                ctype.contains("mpegurl")
+            ) {
+                val playlistText = response.body?.string().orEmpty()
+                return downloadHlsPlaylist(
+                    taskId = taskId,
+                    baseUrl = response.request.url.toString(),
+                    playlistText = playlistText,
+                    userAgent = target.userAgent,
+                    destFile = destFile,
+                    plan = plan,
+                    pctStart = pctStart,
+                    pctEnd = pctEnd,
+                    cancelFlag = cancelFlag,
+                    onProgress = onProgress
+                )
+            }
+
+            if (ctype.contains("text/html")) {
+                return EngineResult.Failure(
+                    "Stream endpoint returned an HTML page instead of a media stream.",
+                    "Tap Extract Info first to pick a direct stream or use Android + Termux / PC Server."
+                )
+            }
+
+            val contentLength = response.body?.contentLength()?.takeIf { it > 0L }
+            if (contentLength != null) totalBytes = contentLength
+            val bodyStream = response.body?.byteStream()
+                ?: return EngineResult.Failure("Empty media stream response.")
+
+            FileOutputStream(destFile).use { out ->
+                val buffer = ByteArray(64 * 1024)
+                var lastEmit = 0L
+                while (true) {
+                    if (cancelFlag.get()) {
+                        return EngineResult.Failure("Download cancelled by user.")
+                    }
+                    val read = bodyStream.read(buffer)
+                    if (read <= 0) break
+                    out.write(buffer, 0, read)
+                    downloadedBytes += read
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmit >= 200L || (totalBytes > 0L && downloadedBytes >= totalBytes)) {
+                        val elapsedSec = ((now - startMs).coerceAtLeast(1L)) / 1000.0
+                        val speed = (downloadedBytes / elapsedSec).toLong()
+                        val fraction = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                        val pct = pctStart + (pctEnd - pctStart) * fraction
+                        val eta = if (totalBytes > downloadedBytes && speed > 0L) (totalBytes - downloadedBytes) / speed else -1L
+                        onProgress(
+                            ActiveDownloadProgress(
+                                taskId = taskId,
+                                title = plan.title,
+                                url = plan.url,
+                                mode = plan.mode,
+                                resolutionLabel = plan.resolutionLabel,
+                                stage = stageLabel,
+                                progressPercent = pct,
+                                downloadedBytes = downloadedBytes,
+                                totalBytes = totalBytes,
+                                speedBytesPerSec = speed,
+                                etaSeconds = eta
+                            )
+                        )
+                        lastEmit = now
+                    }
+                }
+            }
+        }
+        return EngineResult.Success(destFile.extension.ifBlank { "mp4" })
+    }
+
+    private fun downloadHlsPlaylist(
+        taskId: String,
+        baseUrl: String,
+        playlistText: String,
+        userAgent: String,
+        destFile: File,
+        plan: ResolvedDownloadPlan,
+        pctStart: Float,
+        pctEnd: Float,
+        cancelFlag: AtomicBoolean,
+        onProgress: (ActiveDownloadProgress) -> Unit
+    ): EngineResult<String> {
+        var resolvedBase = baseUrl
+        var mediaText = playlistText
+
+        // If master playlist, fetch highest-bandwidth media playlist
+        if (mediaText.contains("#EXT-X-STREAM-INF", ignoreCase = true)) {
+            val baseUri = URI(baseUrl)
+            val lines = mediaText.lines()
+            var bestBw = -1L
+            var bestVariant: String? = null
+            var lastBw = 0L
+            var expectUrl = false
+            for (raw in lines) {
+                val line = raw.trim()
+                if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
+                    expectUrl = true
+                    lastBw = Regex("""BANDWIDTH=(\d+)""").find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                } else if (expectUrl && line.isNotBlank() && !line.startsWith("#")) {
+                    expectUrl = false
+                    if (lastBw >= bestBw) {
+                        bestBw = lastBw
+                        bestVariant = runCatching { baseUri.resolve(line).toString() }.getOrDefault(line)
+                    }
+                }
+            }
+            val variantUrl = bestVariant ?: return EngineResult.Failure("HLS master playlist has no playable stream variants.")
+            val varReq = Request.Builder().url(variantUrl).header("User-Agent", userAgent).get().build()
+            val varCall = downloadClient.newCall(varReq)
+            activeCalls[taskId] = varCall
+            varCall.execute().use { resp ->
+                if (!resp.isSuccessful) return EngineResult.Failure("HLS variant returned HTTP ${resp.code}.")
+                resolvedBase = resp.request.url.toString()
+                mediaText = resp.body?.string().orEmpty()
+            }
+        }
+
+        val mediaUri = URI(resolvedBase)
+        val segments = mediaText.lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { seg -> runCatching { mediaUri.resolve(seg).toString() }.getOrDefault(seg) }
+
+        if (segments.isEmpty()) {
+            return EngineResult.Failure("HLS playlist contains no downloadable media segments.")
+        }
+
+        val startMs = System.currentTimeMillis()
+        var totalDownloaded = 0L
+        FileOutputStream(destFile).use { out ->
+            segments.forEachIndexed { idx, segUrl ->
+                if (cancelFlag.get()) return EngineResult.Failure("Download cancelled by user.")
+                val segReq = Request.Builder().url(segUrl).header("User-Agent", userAgent).get().build()
+                val segCall = downloadClient.newCall(segReq)
+                activeCalls[taskId] = segCall
+                segCall.execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        return EngineResult.Failure("HLS segment #${idx + 1} failed (HTTP ${resp.code}).")
+                    }
+                    val bytes = resp.body?.bytes() ?: ByteArray(0)
+                    out.write(bytes)
+                    totalDownloaded += bytes.size
+                }
+                val now = System.currentTimeMillis()
+                val elapsedSec = ((now - startMs).coerceAtLeast(1L)) / 1000.0
+                val speed = (totalDownloaded / elapsedSec).toLong()
+                val frac = (idx + 1).toFloat() / segments.size.toFloat()
+                onProgress(
+                    ActiveDownloadProgress(
+                        taskId = taskId,
+                        title = plan.title,
+                        url = plan.url,
+                        mode = plan.mode,
+                        resolutionLabel = plan.resolutionLabel,
+                        stage = "Downloading HLS segment ${idx + 1}/${segments.size}",
+                        progressPercent = pctStart + (pctEnd - pctStart) * frac,
+                        downloadedBytes = totalDownloaded,
+                        totalBytes = 0L,
+                        speedBytesPerSec = speed
+                    )
+                )
+            }
+        }
+        return EngineResult.Success("ts")
     }
 
     override suspend fun startConversion(

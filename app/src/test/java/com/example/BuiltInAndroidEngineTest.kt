@@ -43,7 +43,7 @@ class BuiltInAndroidEngineTest {
     }
 
     @Test
-    fun `builtin engine initializes isolated workspace and supports update and repair without termux`() = runBlocking {
+    fun `builtin engine initializes isolated workspace and supports update and repair without termux`(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val storage = PersonalMediaStorageManager(
             libraryDir = File(context.filesDir, "loopcast_personal_library"),
@@ -76,7 +76,7 @@ class BuiltInAndroidEngineTest {
     }
 
     @Test
-    fun `builtin engine downloads real bytes reports byte speed progress and promotes into library`() = runBlocking {
+    fun `builtin engine downloads real bytes reports byte speed progress and promotes into library`(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val storage = PersonalMediaStorageManager(
             libraryDir = File(context.filesDir, "test_builtin_lib"),
@@ -138,7 +138,7 @@ class BuiltInAndroidEngineTest {
     }
 
     @Test
-    fun `builtin engine cancels active download cleanly`() = runBlocking {
+    fun `builtin engine cancels active download cleanly`(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val storage = PersonalMediaStorageManager(
             libraryDir = File(context.filesDir, "test_builtin_cancel_lib"),
@@ -196,5 +196,216 @@ class BuiltInAndroidEngineTest {
         serverThread.join(1000)
 
         assertTrue(result is EngineResult.Failure)
+    }
+
+    @Test
+    fun `extractor parses youtube player json and resolves dual video plus audio streams`(): Unit = runBlocking {
+        val extractor = com.example.engine.BuiltInMediaExtractor()
+        val ytJson = org.json.JSONObject(
+            """
+            {
+              "playabilityStatus": {"status": "OK"},
+              "videoDetails": {
+                "videoId": "dQw4w9WgXcQ",
+                "title": "Sample LoopCast Clip",
+                "author": "LoopCast Channel",
+                "lengthSeconds": "120"
+              },
+              "streamingData": {
+                "formats": [
+                  {
+                    "itag": 18,
+                    "url": "https://cdn.example.com/prog360.mp4",
+                    "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                    "width": 640,
+                    "height": 360,
+                    "fps": 30,
+                    "bitrate": 500000
+                  }
+                ],
+                "adaptiveFormats": [
+                  {
+                    "itag": 137,
+                    "url": "https://cdn.example.com/video1080.mp4",
+                    "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                    "width": 1920,
+                    "height": 1080,
+                    "fps": 30,
+                    "bitrate": 4000000
+                  },
+                  {
+                    "itag": 140,
+                    "url": "https://cdn.example.com/audio128.m4a",
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 128000,
+                    "audioChannels": 2
+                  }
+                ]
+              }
+            }
+            """.trimIndent()
+        )
+
+        val ytId = com.example.engine.BuiltInMediaExtractor.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?t=5")
+        assertEquals("dQw4w9WgXcQ", ytId)
+
+        val probe = extractor.parseYouTubePlayerJson(
+            root = ytJson,
+            videoId = "dQw4w9WgXcQ",
+            originalUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            clientUserAgent = "TestAgent/1.0"
+        )!!
+        assertEquals("Sample LoopCast Clip", probe.title)
+        assertEquals(3, probe.formats.size)
+
+        val resolutions = com.example.engine.DownloadQualityResolver.resolveResolutions(probe, DownloadMode.VIDEO_AUDIO)
+        val fullHd = resolutions.first { it.height == 1080 }
+        val plan = com.example.engine.DownloadQualityResolver.buildDownloadPlan(probe, DownloadMode.VIDEO_AUDIO, fullHd, null)
+        val streamsRes = extractor.resolvePlanStreams(plan)
+        assertTrue(streamsRes is EngineResult.Success)
+        val streams = (streamsRes as EngineResult.Success).data
+        assertEquals("https://cdn.example.com/video1080.mp4", streams.primary.url)
+        assertEquals("https://cdn.example.com/audio128.m4a", streams.secondaryAudio?.url)
+        assertEquals("TestAgent/1.0", streams.primary.userAgent)
+    }
+
+    @Test
+    fun `builtin engine quick download auto-extracts video from html page without prior probe`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = PersonalMediaStorageManager(
+            libraryDir = File(context.filesDir, "test_builtin_html_lib"),
+            tempStagingDir = File(context.filesDir, "test_builtin_html_tmp"),
+            availableBytesProvider = { 10L * 1024L * 1024L * 1024L },
+            totalBytesProvider = { 64L * 1024L * 1024L * 1024L },
+            androidMediaProbe = { 12L to "1280x720" }
+        )
+        val engine = BuiltInAndroidEngine(context, storageManager = storage)
+        val payload = createSyntheticMp4Payload(12288)
+
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverThread = thread {
+            serverSocket.use { srv ->
+                repeat(3) {
+                    runCatching {
+                        srv.accept().use { client ->
+                            val reader = java.io.BufferedReader(java.io.InputStreamReader(client.getInputStream()))
+                            val reqLine = reader.readLine().orEmpty()
+                            while (true) {
+                                val h = reader.readLine() ?: break
+                                if (h.isEmpty()) break
+                            }
+                            val out = client.getOutputStream()
+                            if (reqLine.contains("/watch")) {
+                                val html = """
+                                    <html><head>
+                                    <meta property="og:title" content="HTML5 Page Video" />
+                                    </head><body>
+                                    <video src="/media/clip_720p.mp4"></video>
+                                    </body></html>
+                                """.trimIndent().toByteArray()
+                                out.write("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${html.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                out.write(html)
+                            } else {
+                                val method = if (reqLine.startsWith("HEAD")) "HEAD" else "GET"
+                                out.write("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                if (method == "GET") out.write(payload)
+                            }
+                            out.flush()
+                        }
+                    }
+                }
+            }
+        }
+
+        // Un-probed Quick Download plan (selector is generic yt-dlp pattern, NOT a direct URL)
+        val quickPlan = ResolvedDownloadPlan(
+            url = "http://127.0.0.1:$port/watch",
+            videoId = "",
+            title = "http://127.0.0.1:$port/watch",
+            channelName = "",
+            thumbnailUrl = null,
+            durationSeconds = 0L,
+            mode = DownloadMode.VIDEO_AUDIO,
+            resolutionLabel = "Best Available",
+            ytDlpFormatSelector = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
+            targetExtension = "mp4",
+            mergeOutputFormat = "mp4",
+            extractAudioFormat = null,
+            requiresFfmpeg = true,
+            expectedSizeBytes = null
+        )
+
+        val result = engine.startAdvancedDownload("dl_quick_html", quickPlan)
+        serverThread.join(4000)
+
+        assertTrue("Expected quick download success but got $result", result is EngineResult.Success)
+        val completed = (result as EngineResult.Success).data
+        assertEquals(payload.size.toLong(), completed.fileSizeBytes)
+        File(completed.localFilePath).delete()
+    }
+
+    @Test
+    fun `builtin engine downloads HLS m3u8 playlist segments cleanly`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = PersonalMediaStorageManager(
+            libraryDir = File(context.filesDir, "test_builtin_hls_lib"),
+            tempStagingDir = File(context.filesDir, "test_builtin_hls_tmp"),
+            availableBytesProvider = { 10L * 1024L * 1024L * 1024L },
+            totalBytesProvider = { 64L * 1024L * 1024L * 1024L },
+            androidMediaProbe = { 8L to "1280x720" }
+        )
+        val engine = BuiltInAndroidEngine(context, storageManager = storage)
+        val tsSegment = ByteArray(188 * 4) { idx -> if (idx % 188 == 0) 0x47.toByte() else (idx % 100).toByte() }
+
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverThread = thread {
+            serverSocket.use { srv ->
+                repeat(4) {
+                    runCatching {
+                        srv.accept().use { client ->
+                            val reader = java.io.BufferedReader(java.io.InputStreamReader(client.getInputStream()))
+                            val reqLine = reader.readLine().orEmpty()
+                            while (true) {
+                                val h = reader.readLine() ?: break
+                                if (h.isEmpty()) break
+                            }
+                            val out = client.getOutputStream()
+                            when {
+                                reqLine.contains("master.m3u8") -> {
+                                    val m3u8 = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nmedia.m3u8\n".toByteArray()
+                                    out.write("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${m3u8.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                    out.write(m3u8)
+                                }
+                                reqLine.contains("media.m3u8") -> {
+                                    val m3u8 = "#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n".toByteArray()
+                                    out.write("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${m3u8.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                    out.write(m3u8)
+                                }
+                                else -> {
+                                    out.write("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: ${tsSegment.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                    out.write(tsSegment)
+                                }
+                            }
+                            out.flush()
+                        }
+                    }
+                }
+            }
+        }
+
+        val probeRes = engine.probeDownloadUrl("http://127.0.0.1:$port/master.m3u8")
+        assertTrue("Expected HLS probe success but got $probeRes", probeRes is EngineResult.Success)
+        val probe = (probeRes as EngineResult.Success).data
+        val plan = com.example.engine.DownloadQualityResolver.buildDownloadPlan(probe, DownloadMode.VIDEO_AUDIO, null, null)
+
+        val dlRes = engine.startAdvancedDownload("dl_hls_1", plan)
+        serverThread.join(4000)
+
+        assertTrue("Expected HLS download success but got $dlRes", dlRes is EngineResult.Success)
+        val done = (dlRes as EngineResult.Success).data
+        assertEquals((tsSegment.size * 2).toLong(), done.fileSizeBytes)
+        File(done.localFilePath).delete()
     }
 }

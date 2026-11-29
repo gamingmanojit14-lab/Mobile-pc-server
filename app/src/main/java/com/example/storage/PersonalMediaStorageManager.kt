@@ -387,11 +387,11 @@ class PersonalMediaStorageManager(
             val b2 = header[2].toInt() and 0xFF
             val b3 = header[3].toInt() and 0xFF
 
-            // ISO Base Media File Format (MP4, M4A, M4V, MOV, 3GP): "ftyp", "moov", "mdat", "free", "wide", "skip" at offset 4..7
+            // ISO Base Media File Format (MP4, M4A, M4V, MOV, 3GP): "ftyp", "styp", "sidx", "moov", "mdat", "free", "wide", "skip" at offset 4..7
             val boxType = if (length >= 8) {
                 String(byteArrayOf(header[4], header[5], header[6], header[7]), Charsets.US_ASCII)
             } else ""
-            val isIsoBmff = boxType in setOf("ftyp", "moov", "mdat", "free", "wide", "skip")
+            val isIsoBmff = boxType in setOf("ftyp", "styp", "sidx", "moov", "mdat", "free", "wide", "skip")
 
             // EBML header (WebM, MKV): 0x1A 0x45 0xDF 0xA3
             val isEbml = b0 == 0x1A && b1 == 0x45 && b2 == 0xDF && b3 == 0xA3

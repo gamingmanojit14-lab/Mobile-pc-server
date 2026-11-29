@@ -198,6 +198,107 @@ object BuiltInMediaProcessor {
         }
     }
 
+    /**
+     * Losslessly muxes separate video-only and audio-only containers into a single MP4 (or WebM on API 26+)
+     * using native Android MediaExtractor + MediaMuxer.
+     */
+    suspend fun muxVideoAndAudio(
+        videoFile: File,
+        audioFile: File,
+        outputFile: File,
+        preferWebm: Boolean = false
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        runCatching {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            audioExtractor.setDataSource(audioFile.absolutePath)
+
+            var videoTrackIndex = -1
+            var videoFormat: MediaFormat? = null
+            for (i in 0 until videoExtractor.trackCount) {
+                val fmt = videoExtractor.getTrackFormat(i)
+                if (fmt.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")) {
+                    videoTrackIndex = i
+                    videoFormat = fmt
+                    break
+                }
+            }
+            var audioTrackIndex = -1
+            var audioFormat: MediaFormat? = null
+            for (i in 0 until audioExtractor.trackCount) {
+                val fmt = audioExtractor.getTrackFormat(i)
+                if (fmt.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")) {
+                    audioTrackIndex = i
+                    audioFormat = fmt
+                    break
+                }
+            }
+
+            require(videoTrackIndex >= 0 && videoFormat != null) {
+                "Downloaded video stream contains no video track."
+            }
+            require(audioTrackIndex >= 0 && audioFormat != null) {
+                "Downloaded audio stream contains no audio track."
+            }
+
+            videoExtractor.selectTrack(videoTrackIndex)
+            audioExtractor.selectTrack(audioTrackIndex)
+
+            outputFile.parentFile?.mkdirs()
+            if (outputFile.exists()) outputFile.delete()
+
+            val muxFormat = if (preferWebm && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            } else {
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            }
+            val instance = MediaMuxer(outputFile.absolutePath, muxFormat)
+            muxer = instance
+            val muxVideoTrack = instance.addTrack(videoFormat)
+            val muxAudioTrack = instance.addTrack(audioFormat)
+            instance.start()
+
+            val videoMax = runCatching { videoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+            val audioMax = runCatching { audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+            val bufSize = maxOf(2 * 1024 * 1024, videoMax, audioMax)
+            val buffer = ByteBuffer.allocate(bufSize)
+            val info = android.media.MediaCodec.BufferInfo()
+
+            while (true) {
+                buffer.clear()
+                val sampleSize = videoExtractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                info.offset = 0
+                info.size = sampleSize
+                info.presentationTimeUs = videoExtractor.sampleTime.coerceAtLeast(0L)
+                info.flags = videoExtractor.sampleFlags
+                instance.writeSampleData(muxVideoTrack, buffer, info)
+                videoExtractor.advance()
+            }
+
+            while (true) {
+                buffer.clear()
+                val sampleSize = audioExtractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                info.offset = 0
+                info.size = sampleSize
+                info.presentationTimeUs = audioExtractor.sampleTime.coerceAtLeast(0L)
+                info.flags = audioExtractor.sampleFlags
+                instance.writeSampleData(muxAudioTrack, buffer, info)
+                audioExtractor.advance()
+            }
+
+            instance.stop()
+            outputFile
+        }.also {
+            runCatching { muxer?.release() }
+            runCatching { videoExtractor.release() }
+            runCatching { audioExtractor.release() }
+        }
+    }
+
     private fun copySingleTrackType(
         inputFile: File,
         outputFile: File,
@@ -226,23 +327,26 @@ object BuiltInMediaProcessor {
             outputFile.parentFile?.mkdirs()
             if (outputFile.exists()) outputFile.delete()
 
-            muxer = MediaMuxer(outputFile.absolutePath, muxerFormat)
-            val muxTrackIdx = muxer!!.addTrack(trackFormat)
-            muxer!!.start()
+            val instance = MediaMuxer(outputFile.absolutePath, muxerFormat)
+            muxer = instance
+            val muxTrackIdx = instance.addTrack(trackFormat)
+            instance.start()
 
-            val buffer = ByteBuffer.allocate(512 * 1024)
+            val maxInput = runCatching { trackFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+            val buffer = ByteBuffer.allocate(maxOf(2 * 1024 * 1024, maxInput))
             val info = android.media.MediaCodec.BufferInfo()
             while (true) {
+                buffer.clear()
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
                 info.offset = 0
                 info.size = sampleSize
                 info.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
                 info.flags = extractor.sampleFlags
-                muxer!!.writeSampleData(muxTrackIdx, buffer, info)
+                instance.writeSampleData(muxTrackIdx, buffer, info)
                 extractor.advance()
             }
-            muxer!!.stop()
+            instance.stop()
             outputFile
         }.also {
             runCatching { muxer?.release() }

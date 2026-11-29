@@ -1,8 +1,13 @@
 package com.example
 
 import android.Manifest
+import android.graphics.Rect as AndroidRect
 import android.os.Build
 import android.os.Bundle
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -53,6 +58,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +66,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -101,6 +113,22 @@ import com.example.ui.viewmodel.StudioViewModel
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    internal var activeFloatingActionMode: ActionMode? = null
+        private set
+
+    internal fun clearTrackedFloatingActionMode(mode: ActionMode? = null) {
+        if (mode == null || mode === activeFloatingActionMode) {
+            activeFloatingActionMode = null
+        }
+    }
+
+    internal fun finishActiveFloatingActionModeIfNeeded(): Boolean {
+        val mode = activeFloatingActionMode ?: return false
+        activeFloatingActionMode = null
+        runCatching { mode.finish() }
+        return true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -108,15 +136,240 @@ class MainActivity : ComponentActivity() {
             val viewModel: StudioViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             LoopCastStudioTheme(darkTheme = settings.darkTheme) {
-                LoopCastStudioRoot(viewModel = viewModel)
+                LoopCastStudioRoot(
+                    viewModel = viewModel,
+                    trackFloatingModeViaActivity = true,
+                    activeFloatingModeProvider = { activeFloatingActionMode },
+                    onClearTrackedFloatingMode = ::clearTrackedFloatingActionMode
+                )
             }
+        }
+    }
+
+    override fun onActionModeStarted(mode: ActionMode?) {
+        super.onActionModeStarted(mode)
+        if (mode?.type == ActionMode.TYPE_FLOATING) {
+            val previous = activeFloatingActionMode
+            if (previous != null && previous !== mode) {
+                activeFloatingActionMode = null
+                runCatching { previous.finish() }
+            }
+            activeFloatingActionMode = mode
+        }
+    }
+
+    override fun onActionModeFinished(mode: ActionMode?) {
+        super.onActionModeFinished(mode)
+        if (mode != null && mode === activeFloatingActionMode) {
+            activeFloatingActionMode = null
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) {
+            finishActiveFloatingActionModeIfNeeded()
+        }
+        super.onWindowFocusChanged(hasFocus)
+    }
+
+    override fun onPause() {
+        finishActiveFloatingActionModeIfNeeded()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        finishActiveFloatingActionModeIfNeeded()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        finishActiveFloatingActionModeIfNeeded()
+        super.onDestroy()
+    }
+}
+
+/**
+ * Guards floating text selection ActionMode lifecycle against DecorView's
+ * "Destroying unexpected ActionMode instance of TYPE_FLOATING ... Expected null"
+ * error when Compose disposes or hides a toolbar whose ActionMode was already cleared.
+ */
+internal class SafeFloatingTextToolbar(
+    private val view: View,
+    private val trackViaActivity: Boolean = false,
+    private val activeFloatingModeProvider: () -> ActionMode?,
+    private val onClearTrackedFloatingMode: (ActionMode?) -> Unit
+) : TextToolbar {
+    private companion object {
+        const val MENU_ID_COPY = 0
+        const val MENU_ID_PASTE = 1
+        const val MENU_ID_CUT = 2
+        const val MENU_ID_SELECT_ALL = 3
+    }
+
+    override var status: TextToolbarStatus = TextToolbarStatus.Hidden
+        private set
+
+    private var actionMode: ActionMode? = null
+    private var rect: Rect = Rect.Zero
+    private var onCopyRequested: (() -> Unit)? = null
+    private var onPasteRequested: (() -> Unit)? = null
+    private var onCutRequested: (() -> Unit)? = null
+    private var onSelectAllRequested: (() -> Unit)? = null
+
+    private val callback = object : ActionMode.Callback2() {
+        override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+            if (menu == null) return false
+            populateMenu(menu)
+            return true
+        }
+
+        override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+            if (menu == null) return false
+            menu.clear()
+            populateMenu(menu)
+            return true
+        }
+
+        override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
+            val action = when (item?.itemId) {
+                MENU_ID_COPY -> onCopyRequested
+                MENU_ID_PASTE -> onPasteRequested
+                MENU_ID_CUT -> onCutRequested
+                MENU_ID_SELECT_ALL -> onSelectAllRequested
+                else -> null
+            } ?: return false
+            action.invoke()
+            hide()
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode?) {
+            if (actionMode === mode) {
+                actionMode = null
+            }
+            status = TextToolbarStatus.Hidden
+            onClearTrackedFloatingMode(mode)
+        }
+
+        override fun onGetContentRect(mode: ActionMode?, view: View?, outRect: AndroidRect?) {
+            outRect?.set(
+                rect.left.toInt(),
+                rect.top.toInt(),
+                rect.right.toInt(),
+                rect.bottom.toInt()
+            )
+        }
+    }
+
+    private fun populateMenu(menu: Menu) {
+        if (onCopyRequested != null) {
+            menu.add(Menu.NONE, MENU_ID_COPY, 0, android.R.string.copy)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
+        if (onPasteRequested != null) {
+            menu.add(Menu.NONE, MENU_ID_PASTE, 1, android.R.string.paste)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
+        if (onCutRequested != null) {
+            menu.add(Menu.NONE, MENU_ID_CUT, 2, android.R.string.cut)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
+        if (onSelectAllRequested != null) {
+            menu.add(Menu.NONE, MENU_ID_SELECT_ALL, 3, android.R.string.selectAll)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
+    }
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?
+    ) {
+        this.rect = rect
+        this.onCopyRequested = onCopyRequested
+        this.onPasteRequested = onPasteRequested
+        this.onCutRequested = onCutRequested
+        this.onSelectAllRequested = onSelectAllRequested
+
+        if (trackViaActivity) {
+            val tracked = activeFloatingModeProvider()
+            if (actionMode != null && actionMode !== tracked) {
+                actionMode = null
+            }
+        }
+
+        val current = actionMode
+        if (current == null) {
+            status = TextToolbarStatus.Shown
+            val started = runCatching {
+                view.startActionMode(callback, ActionMode.TYPE_FLOATING)
+            }.getOrNull()
+            actionMode = started
+            if (started == null) {
+                status = TextToolbarStatus.Hidden
+            }
+        } else {
+            status = TextToolbarStatus.Shown
+            runCatching {
+                current.invalidate()
+                current.invalidateContentRect()
+            }
+        }
+    }
+
+    override fun hide() {
+        status = TextToolbarStatus.Hidden
+        val current = actionMode ?: return
+        actionMode = null
+        if (trackViaActivity) {
+            val tracked = activeFloatingModeProvider()
+            // Only invoke finish() if DecorView still considers this floating ActionMode active.
+            if (tracked === current) {
+                onClearTrackedFloatingMode(current)
+                runCatching { current.finish() }
+            }
+        } else {
+            onClearTrackedFloatingMode(current)
+            runCatching { current.finish() }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LoopCastStudioRoot(viewModel: StudioViewModel) {
+fun LoopCastStudioRoot(
+    viewModel: StudioViewModel,
+    trackFloatingModeViaActivity: Boolean = false,
+    activeFloatingModeProvider: () -> ActionMode? = { null },
+    onClearTrackedFloatingMode: (ActionMode?) -> Unit = {}
+) {
+    val hostView = LocalView.current
+    val safeTextToolbar = remember(hostView, trackFloatingModeViaActivity) {
+        SafeFloatingTextToolbar(
+            view = hostView,
+            trackViaActivity = trackFloatingModeViaActivity,
+            activeFloatingModeProvider = activeFloatingModeProvider,
+            onClearTrackedFloatingMode = onClearTrackedFloatingMode
+        )
+    }
+
+    CompositionLocalProvider(LocalTextToolbar provides safeTextToolbar) {
+        LoopCastStudioRootContent(
+            viewModel = viewModel,
+            safeTextToolbar = safeTextToolbar
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoopCastStudioRootContent(
+    viewModel: StudioViewModel,
+    safeTextToolbar: SafeFloatingTextToolbar
+) {
+    val focusManager = LocalFocusManager.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val banner by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val mobileTelemetry by viewModel.mobileTelemetry.collectAsStateWithLifecycle()
@@ -127,6 +380,18 @@ fun LoopCastStudioRoot(viewModel: StudioViewModel) {
     val downloadHistory by viewModel.downloadHistory.collectAsStateWithLifecycle()
 
     var forceShowWizard by remember { mutableStateOf(false) }
+
+    LaunchedEffect(
+        settings.setupCompleted,
+        forceShowWizard,
+        activePlayerDownloadId,
+        pendingModeSwitch != null
+    ) {
+        safeTextToolbar.hide()
+        if (activePlayerDownloadId != null || pendingModeSwitch != null) {
+            focusManager.clearFocus(force = true)
+        }
+    }
 
     // Request Android 13+ notification permission gracefully for foreground streaming indicator
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -193,6 +458,20 @@ fun LoopCastStudioRoot(viewModel: StudioViewModel) {
     val currentDest = StudioDestination.entries.firstOrNull { it.route == currentRoute } ?: StudioDestination.DASHBOARD
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(
+        currentRoute,
+        settings.setupCompleted,
+        forceShowWizard,
+        activePlayerDownloadId,
+        drawerState.isOpen,
+        pendingModeSwitch != null
+    ) {
+        safeTextToolbar.hide()
+        if (drawerState.isOpen || pendingModeSwitch != null || activePlayerDownloadId != null) {
+            focusManager.clearFocus(force = true)
+        }
+    }
 
     val isLive = mobileTelemetry.isLive || builtInTelemetry.isLive || pcTelemetry.isLive
     val modeBadgeColor = when (settings.operatingMode) {

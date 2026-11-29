@@ -559,10 +559,31 @@ fun DownloaderScreen(
             // Direct Quick Download without probing if desired
             StudioPanelCard {
                 Text(
-                    text = "Tip: Tap Extract Info above to inspect exact available resolutions, sizes, and audio tracks before downloading.",
+                    text = "Tip: Tap Extract Info above to pick exact resolutions and formats, or Quick Download Best right away.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Button(
+                    onClick = {
+                        viewModel.startDownloadTask(
+                            url = urlInput,
+                            title = "",
+                            formatId = "",
+                            audioOnly = downloadMode == DownloadMode.AUDIO_ONLY,
+                            extractMp3 = selectedAudioOutputFormat == AudioOutputFormat.MP3,
+                            remuxMp4 = downloadMode == DownloadMode.VIDEO_AUDIO,
+                            downloadMode = downloadMode
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("downloader_quick_download_button")
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = "Quick Download Best", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Quick Download Best (${downloadMode.shortLabel})")
+                }
             }
         }
 
