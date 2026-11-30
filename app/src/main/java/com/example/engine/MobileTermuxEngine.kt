@@ -23,13 +23,19 @@ import com.example.model.TermuxEnvironmentStatus
 import com.example.security.InputValidator
 import com.example.security.TermuxSecurityPolicy
 import com.example.storage.PersonalMediaStorageManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -58,7 +64,9 @@ class MobileTermuxEngine(
     private val _engineLogs = MutableSharedFlow<StudioEngineLog>(extraBufferCapacity = 64)
     override val engineLogs: SharedFlow<StudioEngineLog> = _engineLogs.asSharedFlow()
 
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeStreamPidHint: String? = null
+    private var streamDurationJob: Job? = null
 
     fun refreshPermissionSnapshot(
         userConsentGranted: Boolean,
@@ -269,8 +277,21 @@ class MobileTermuxEngine(
                 isRecording = effectiveRequest.recordSimultaneously,
                 connectionStatus = "Live via Termux ($usedEncoder)",
                 activeEncoder = usedEncoder,
+                durationSeconds = 0L,
                 lastError = null
             )
+            streamDurationJob?.cancel()
+            val startMs = System.currentTimeMillis()
+            streamDurationJob = engineScope.launch {
+                while (isActive && _telemetry.value.isLive) {
+                    delay(1000L)
+                    if (_telemetry.value.isLive) {
+                        _telemetry.value = _telemetry.value.copy(
+                            durationSeconds = (System.currentTimeMillis() - startMs) / 1000L
+                        )
+                    }
+                }
+            }
             emitLog("MobileStream", "INFO", "Live stream active on Termux ($usedEncoder).")
             EngineResult.Success(request.taskId, "Stream started on Mobile Termux engine ($usedEncoder).")
         } else {
@@ -332,6 +353,8 @@ class MobileTermuxEngine(
     }
 
     override suspend fun stopStream(): EngineResult<Unit> = withContext(Dispatchers.IO) {
+        streamDurationJob?.cancel()
+        streamDurationJob = null
         val output = termuxBridge.stopDetachedStream(timeoutMs = 8_000L)
         activeStreamPidHint = null
         _telemetry.value = _telemetry.value.copy(

@@ -146,6 +146,8 @@ class FfmpegPcEngine:
             stream_loop = "-1"
 
         argv = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-stats", "-re"]
+        if stream_loop != "0":
+            argv += ["-fflags", "+genpts"]
 
         if len(sources) > 1:
             manifest_dir = self.media_root / ".manifests"
@@ -200,8 +202,15 @@ class FfmpegPcEngine:
             argv += ["-preset", "p4", "-rc", "cbr"]
 
         argv += ["-c:a", "aac", "-b:a", f"{a_bitrate}k", "-ar", "48000", "-ac", "2"]
+        if not use_video_audio:
+            argv += ["-shortest"]
 
-        target_url = f"{server_url.rstrip('/')}/{stream_key.lstrip('/')}" if stream_key else server_url
+        cleaned_key = stream_key.lstrip("/")
+        cleaned_base = server_url.rstrip("/")
+        if not cleaned_key or cleaned_base.endswith(f"/{cleaned_key}"):
+            target_url = cleaned_base
+        else:
+            target_url = f"{cleaned_base}/{cleaned_key}"
         rec_path: Path | None = None
         if req.get("record_simultaneously"):
             rec_fmt = req.get("recording_format", "mp4").lower()
@@ -241,6 +250,25 @@ class FfmpegPcEngine:
             return False, "FFmpeg executable not found on PC PATH. Install FFmpeg first."
         except Exception as exc:
             return False, f"Failed to launch FFmpeg: {exc}"
+
+        # Briefly check that FFmpeg doesn't exit immediately (e.g. invalid key or missing audio stream)
+        await asyncio.sleep(0.5)
+        if proc.returncode is not None:
+            _, err_bytes = await proc.communicate()
+            err_msg = err_bytes.decode("utf-8", errors="replace").strip()
+            if req.get("stream_key"):
+                err_msg = err_msg.replace(req["stream_key"], "[REDACTED]")
+            if req.get("video_audio_enabled", True) and (":a" in err_msg or "matches no streams" in err_msg):
+                # Retry cleanly with silent audio fallback for Video-Only media sources
+                fallback_req = dict(req, video_audio_enabled=False)
+                argv, encoder, rec_path = self.build_stream_argv(fallback_req)
+                self._recording_path = rec_path
+                proc = await asyncio.create_subprocess_exec(
+                    *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                )
+                await asyncio.sleep(0.5)
+            if proc.returncode is not None:
+                return False, (err_msg.splitlines()[-1] if err_msg else f"FFmpeg exited with code {proc.returncode}")
 
         self._stream_proc = proc
         self._active_procs[task_id] = proc

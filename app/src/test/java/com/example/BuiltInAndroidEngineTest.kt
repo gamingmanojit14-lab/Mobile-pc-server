@@ -355,7 +355,13 @@ class BuiltInAndroidEngineTest {
             totalBytesProvider = { 64L * 1024L * 1024L * 1024L },
             androidMediaProbe = { 8L to "1280x720" }
         )
-        val engine = BuiltInAndroidEngine(context, storageManager = storage)
+        val engine = BuiltInAndroidEngine(
+            context = context,
+            storageManager = storage,
+            media3TransformRunner = { _, _, _, _, _, _, _ ->
+                Result.failure(UnsupportedOperationException("Robolectric Media3 skip"))
+            }
+        )
         val tsSegment = ByteArray(188 * 4) { idx -> if (idx % 188 == 0) 0x47.toByte() else (idx % 100).toByte() }
 
         val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))

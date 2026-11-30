@@ -24,7 +24,9 @@ import com.example.model.SystemHealthMetrics
 import com.example.model.TermuxDiagnosticItem
 import com.example.security.InputValidator
 import com.example.storage.PersonalMediaStorageManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -55,7 +57,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 class BuiltInAndroidEngine(
     private val context: Context,
     val storageManager: PersonalMediaStorageManager = PersonalMediaStorageManager(context),
-    private val mediaExtractor: BuiltInMediaExtractor = BuiltInMediaExtractor()
+    private val mediaExtractor: BuiltInMediaExtractor = BuiltInMediaExtractor(),
+    private val media3TransformRunner: suspend (
+        Context, Uri, File, String, String, Boolean, (Float) -> Unit
+    ) -> Result<File> = BuiltInMediaProcessor::runMedia3Transform
 ) : ProcessingEngine {
 
     override val mode: OperatingMode = OperatingMode.BUILT_IN_ANDROID
@@ -76,6 +81,7 @@ class BuiltInAndroidEngine(
 
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val cancelledTasks = ConcurrentHashMap<String, AtomicBoolean>()
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _telemetry = MutableStateFlow(StreamTelemetry(engineDevice = OperatingMode.BUILT_IN_ANDROID))
     override val telemetry: StateFlow<StreamTelemetry> = _telemetry.asStateFlow()
@@ -90,6 +96,15 @@ class BuiltInAndroidEngine(
 
     private val _engineLogs = MutableSharedFlow<StudioEngineLog>(extraBufferCapacity = 64)
     override val engineLogs: SharedFlow<StudioEngineLog> = _engineLogs.asSharedFlow()
+
+    private val rtmpStreamer by lazy {
+        BuiltInRtmpStreamer(
+            context = context,
+            cacheDir = downloadsTempDir,
+            onTelemetry = { _telemetry.value = it },
+            onLog = ::emitLog
+        )
+    }
 
     suspend fun ensureInitialized(): EngineResult<BuiltInEngineStatus> = withContext(Dispatchers.IO) {
         runCatching {
@@ -445,15 +460,14 @@ class BuiltInAndroidEngine(
                             totalBytes = downloadedBytes
                         )
                     )
-                    val remuxed = BuiltInMediaProcessor.runMedia3Transform(
-                        context = context,
-                        inputUri = Uri.fromFile(rawPartFile),
-                        outputFile = finalPartFile,
-                        targetResolution = "source",
-                        codec = "h264",
-                        extractAudioOnly = effectivePlan.mode == DownloadMode.AUDIO_ONLY,
-                        onProgress = {}
-                    )
+                    val remuxed = media3TransformRunner(
+                        context,
+                        Uri.fromFile(rawPartFile),
+                        finalPartFile,
+                        "source",
+                        "h264",
+                        effectivePlan.mode == DownloadMode.AUDIO_ONLY
+                    ) {}
                     if (remuxed.isSuccess) {
                         targetExt = if (effectivePlan.mode == DownloadMode.AUDIO_ONLY) "m4a" else "mp4"
                     } else {
@@ -863,44 +877,15 @@ class BuiltInAndroidEngine(
 
     override suspend fun startStream(request: StreamRequest): EngineResult<String> = withContext(Dispatchers.IO) {
         ensureInitialized()
-        val uri = runCatching { URI(request.serverUrl) }.getOrNull()
-        val host = uri?.host.orEmpty()
-        val port = when {
-            uri == null -> -1
-            uri.port > 0 -> uri.port
-            uri.scheme.equals("rtmps", ignoreCase = true) -> 443
-            else -> 1935
-        }
-        if (host.isBlank() || port <= 0) {
-            return@withContext EngineResult.Failure("Invalid RTMP/RTMPS endpoint URL.")
-        }
-        val reachable = runCatching {
-            Socket().use { sock ->
-                sock.connect(InetSocketAddress(host, port), 4500)
-                true
-            }
-        }.getOrDefault(false)
-        if (!reachable) {
-            return@withContext EngineResult.Failure(
-                reason = "Cannot reach RTMP server $host:$port from Android.",
-                troubleshooting = "Verify network connectivity and stream server URL."
-            )
-        }
-        // Honest diagnostic: Built-in Android Engine uses MediaCodec/Media3 for local downloads, conversions,
-        // and MP4 prep without external native librtmp executables (Play W^X policy), while RTMP continuous broadcast
-        // requires Termux FFmpeg (Mode 1) or PC Server FFmpeg (Mode 3).
-        EngineResult.Failure(
-            reason = "RTMP server $host:$port is reachable, but continuous RTMP loop broadcasting requires FFmpeg librtmp muxing.",
-            troubleshooting = "Switch to Android + Termux (Mode 1) or Android + PC Server (Mode 3) for live RTMP streaming. Mode 2 handles Built-in Downloads, Media3 Transcoding & Media Library locally."
-        )
+        rtmpStreamer.start(engineScope, request)
     }
 
-    override suspend fun stopStream(): EngineResult<Unit> {
-        _telemetry.value = _telemetry.value.copy(isLive = false, connectionStatus = "Idle")
-        return EngineResult.Success(Unit)
-    }
+    override suspend fun stopStream(): EngineResult<Unit> = rtmpStreamer.stop()
 
-    override suspend fun restartStream(request: StreamRequest): EngineResult<String> = startStream(request)
+    override suspend fun restartStream(request: StreamRequest): EngineResult<String> = withContext(Dispatchers.IO) {
+        stopStream()
+        startStream(request)
+    }
 
     override suspend fun updateAudioMixer(state: AudioMixerState): EngineResult<Unit> {
         return EngineResult.Success(Unit)

@@ -86,6 +86,9 @@ object FfmpegCommandBuilder {
         }
 
         val isMultiInput = request.mediaPaths.size > 1 && !concatListPath.isNullOrBlank()
+        if (loopCountArg != "0") {
+            args += listOf("-fflags", "+genpts")
+        }
         if (isMultiInput) {
             args += listOf(
                 "-f", "concat",
@@ -198,6 +201,13 @@ object FfmpegCommandBuilder {
             "-ar", "48000",
             "-ac", "2"
         )
+        val usingNullAudio = !request.audioMixer.let { m ->
+            (m.videoAudioEnabled && !m.videoMuted && (m.routingMode == AudioRoutingMode.VIDEO_ONLY || m.routingMode == AudioRoutingMode.BOTH)) ||
+                micInputIndex != null
+        }
+        if (usingNullAudio) {
+            args += "-shortest"
+        }
 
         val fullRtmpTarget = combineRtmpTarget(request.serverUrl, request.streamKey)
         if (request.recordSimultaneously && !request.recordingOutputPath.isNullOrBlank()) {
@@ -415,8 +425,12 @@ object FfmpegCommandBuilder {
     private fun dbToLinear(db: Float): Float = 10.0.pow(db.coerceIn(-24f, 18f) / 20.0).toFloat()
 
     private fun combineRtmpTarget(serverUrl: String, streamKey: String): String {
-        val base = serverUrl.trimEnd('/')
+        val base = serverUrl.trim().trimEnd('/')
         val key = streamKey.trim().trimStart('/')
-        return if (key.isEmpty()) base else "$base/$key"
+        return when {
+            key.isEmpty() -> base
+            base.endsWith("/$key") -> base
+            else -> "$base/$key"
+        }
     }
 }

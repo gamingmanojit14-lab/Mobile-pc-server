@@ -187,6 +187,69 @@ class StudioRepository(
         item
     }
 
+    suspend fun registerDownloadedMediaItem(entry: DownloadHistoryEntity): MediaItemEntity? = withContext(Dispatchers.IO) {
+        if (entry.audioOnly || entry.downloadMode == "AUDIO_ONLY" || entry.outputPath.isBlank()) {
+            return@withContext null
+        }
+        val file = java.io.File(entry.outputPath)
+        if (!file.exists() || !file.isFile || file.length() <= 0L) return@withContext null
+
+        val fileUri = Uri.fromFile(file).toString()
+        val existing = database.mediaLibraryDao().observeAll().first().firstOrNull {
+            it.localContentUri == fileUri ||
+                it.localContentUri == file.absolutePath ||
+                (entry.sha256Checksum != null && it.sha256Checksum == entry.sha256Checksum)
+        }
+        if (existing != null) {
+            if (!existing.isAvailableOnMobile) {
+                database.mediaLibraryDao().updateMobileAvailability(existing.mediaUuid, true)
+            }
+            return@withContext existing
+        }
+
+        var durationMs = entry.durationSeconds.coerceAtLeast(0L) * 1000L
+        var resolution = entry.resolution.ifBlank { "Unknown" }
+        val ext = entry.formatExt.lowercase().ifBlank { file.extension.lowercase().ifBlank { "mp4" } }
+        val mimeType = when (ext) {
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "ts" -> "video/mp2t"
+            "flv" -> "video/x-flv"
+            else -> "video/mp4"
+        }
+        var codec = ext.uppercase()
+        val retriever = MediaMetadataRetriever()
+        runCatching {
+            retriever.setDataSource(file.absolutePath)
+            val d = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            if (d != null && d > 0L) durationMs = d
+            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            if (w != null && h != null && w > 0 && h > 0) {
+                resolution = "${w}x${h}"
+            }
+        }.also {
+            runCatching { retriever.release() }
+        }
+
+        val item = MediaItemEntity(
+            mediaUuid = "dl_${entry.downloadId}",
+            displayName = InputValidator.sanitizeFilename(entry.title.ifBlank { file.nameWithoutExtension }) + ".$ext",
+            localContentUri = fileUri,
+            durationMs = durationMs,
+            sizeBytes = file.length(),
+            resolution = resolution,
+            codec = codec,
+            mimeType = mimeType,
+            sourceDevice = "MOBILE_DOWNLOAD",
+            sha256Checksum = entry.sha256Checksum,
+            isAvailableOnMobile = true,
+            isAvailableOnPc = false
+        )
+        database.mediaLibraryDao().upsert(item)
+        item
+    }
+
     suspend fun registerPcMediaFile(
         relativePath: String,
         name: String,

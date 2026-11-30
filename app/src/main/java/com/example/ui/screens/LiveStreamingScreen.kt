@@ -109,7 +109,7 @@ fun LiveStreamingScreen(viewModel: StudioViewModel) {
         OperatingMode.MOBILE_PLUS_PC -> pcTelemetry
     }
 
-    var selectedProfileId by remember(profiles) { mutableStateOf(profiles.firstOrNull()?.id) }
+    var selectedProfileId by remember { mutableStateOf<Long?>(null) }
     var selectedPlaylistId by remember { mutableStateOf<Long?>(null) }
     var selectedMediaUuids by remember { mutableStateOf(setOf<String>()) }
     var loopMode by remember { mutableStateOf(LoopMode.INFINITE) }
@@ -258,8 +258,7 @@ fun LiveStreamingScreen(viewModel: StudioViewModel) {
                 OutlinedButton(
                     onClick = {
                         selectedProfile?.let { prof ->
-                            viewModel.stopLiveStream()
-                            viewModel.startLiveStream(
+                            viewModel.restartLiveStream(
                                 prof, effectiveMediaUuids, loopMode, loopCount,
                                 transitionType, transitionDur, recordSimultaneously, recordingFormat
                             )
@@ -353,14 +352,15 @@ fun LiveStreamingScreen(viewModel: StudioViewModel) {
             if (selectedPlaylistId == null) {
                 if (mediaItems.isEmpty()) {
                     Text(
-                        "No videos in library yet. Import videos in the Playlists tab.",
+                        "No videos in library yet. Download a video in Downloader or import videos in the Playlists tab.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SignalAmber
                     )
                 } else {
-                    mediaItems.take(8).forEach { item ->
+                    mediaItems.forEach { item ->
                         val available = if (isPcMode) item.isAvailableOnPc else item.isAvailableOnMobile
                         val checked = item.mediaUuid in selectedMediaUuids
+                        val sourceLabel = if (item.sourceDevice == "MOBILE_DOWNLOAD") "Downloaded" else item.sourceDevice
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -378,7 +378,7 @@ fun LiveStreamingScreen(viewModel: StudioViewModel) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.displayName, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "${item.resolution} • ${if (available) "Ready on ${settings.operatingMode.shortLabel}" else "Transfer needed"}",
+                                    "${item.resolution} • $sourceLabel • ${if (available) "Ready on ${settings.operatingMode.shortLabel}" else "Transfer needed"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (available) StudioEmerald else SignalAmber
                                 )
@@ -555,6 +555,8 @@ private fun StreamProfileDialog(
     var aBitrate by remember { mutableStateOf("128") }
     var encoderPref by remember { mutableStateOf(EncoderPreference.AUTOMATIC) }
 
+    var errorText by remember { mutableStateOf<String?>(null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New Streaming Profile") },
@@ -570,16 +572,17 @@ private fun StreamProfileDialog(
                             onClick = {
                                 platform = p
                                 serverUrl = p.defaultServerUrl
+                                errorText = null
                             },
                             label = { Text(p.label) }
                         )
                     }
                 }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Profile Name") }, singleLine = true)
-                OutlinedTextField(value = serverUrl, onValueChange = { serverUrl = it }, label = { Text("RTMP / RTMPS Server URL") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it; errorText = null }, label = { Text("Profile Name") }, singleLine = true)
+                OutlinedTextField(value = serverUrl, onValueChange = { serverUrl = it; errorText = null }, label = { Text("RTMP / RTMPS Server URL") }, singleLine = true)
                 OutlinedTextField(
                     value = streamKey,
-                    onValueChange = { streamKey = it },
+                    onValueChange = { streamKey = it; errorText = null },
                     label = { Text("Stream Key (Encrypted at rest)") },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -602,18 +605,29 @@ private fun StreamProfileDialog(
                         FilterChip(selected = encoderPref == enc, onClick = { encoderPref = enc }, label = { Text(enc.label) })
                     }
                 }
+                if (errorText != null) {
+                    Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = BroadcastCrimson)
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(
-                        name, platform, serverUrl, streamKey, resolution,
-                        fps.toIntOrNull() ?: 30,
-                        vBitrate.toIntOrNull() ?: 3500,
-                        aBitrate.toIntOrNull() ?: 128,
-                        encoderPref
-                    )
+                    val trimmedUrl = serverUrl.trim()
+                    val trimmedKey = streamKey.trim()
+                    when {
+                        !com.example.security.InputValidator.isValidRtmpUrl(trimmedUrl) ->
+                            errorText = "Enter a valid rtmp:// or rtmps:// server URL."
+                        trimmedKey.isBlank() ->
+                            errorText = "Stream Key is required to start live streaming."
+                        else -> onSave(
+                            name, platform, trimmedUrl, trimmedKey, resolution,
+                            fps.toIntOrNull() ?: 30,
+                            vBitrate.toIntOrNull() ?: 3500,
+                            aBitrate.toIntOrNull() ?: 128,
+                            encoderPref
+                        )
+                    }
                 },
                 modifier = Modifier.testTag("save_stream_profile_confirm")
             ) { Text("Save Profile") }

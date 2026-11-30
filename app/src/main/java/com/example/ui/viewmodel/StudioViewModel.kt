@@ -217,6 +217,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val pendingModeSwitch: StateFlow<ModeSwitchGuardState?> = _pendingModeSwitch.asStateFlow()
 
     private val cancelledTransfers = mutableSetOf<String>()
+    private var streamLifecycleJob: kotlinx.coroutines.Job? = null
 
     init {
         viewModelScope.launch {
@@ -738,148 +739,232 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         recordSimultaneously: Boolean,
         recordingFormat: String
     ) {
-        viewModelScope.launch {
-            val mode = settings.value.operatingMode
-            val streamKey = repository.decryptStreamKey(profile)
-            if (streamKey.isBlank()) {
-                showBanner("Stream key is empty for '${profile.name}'. Edit the profile and add your stream key.", isError = true)
-                return@launch
-            }
-            if (selectedMediaUuids.isEmpty()) {
-                showBanner("Select at least one video or playlist before starting a live stream.", isError = true)
-                return@launch
-            }
-
-            val allMedia = mediaItems.value.associateBy { it.mediaUuid }
-            val resolvedPaths = mutableListOf<String>()
-            val missingNames = mutableListOf<String>()
-
-            for (uuid in selectedMediaUuids) {
-                val item = allMedia[uuid] ?: continue
-                if (mode == OperatingMode.MOBILE_PLUS_PC) {
-                    val pcPath = item.pcRelativePath
-                    if (!pcPath.isNullOrBlank() && item.isAvailableOnPc) {
-                        resolvedPaths += pcPath
-                    } else if (item.localContentUri != null && settings.value.defaultTransferMethod != TransferMethod.UPLOAD_TO_PC) {
-                        ensureLanServerStarted()
-                        val lanUrl = lanMediaServer.registerMedia(item.mediaUuid, Uri.parse(item.localContentUri))
-                        if (lanUrl != null) resolvedPaths += lanUrl else missingNames += item.displayName
-                    } else {
-                        missingNames += item.displayName
-                    }
-                } else {
-                    val staged = stageMobileUriForTermux(item)
-                    if (staged != null) resolvedPaths += staged else missingNames += item.displayName
-                }
-            }
-
-            if (missingNames.isNotEmpty() || resolvedPaths.isEmpty()) {
-                val hint = if (mode == OperatingMode.MOBILE_PLUS_PC) {
-                    "Upload these files to the PC in Playlists -> Transfer, or switch Transfer Method to Direct LAN Media Access."
-                } else {
-                    "Re-pick missing local files in Playlists & Media Library."
-                }
-                showBanner(
-                    "Unavailable media on ${mode.label}: ${missingNames.joinToString(", ")}",
-                    isError = true,
-                    troubleshooting = hint
-                )
-                return@launch
-            }
-
-            val taskId = "stream_${UUID.randomUUID().toString().take(8)}"
-            val recPath = if (recordSimultaneously) {
-                when (mode) {
-                    OperatingMode.MOBILE_ONLY ->
-                        "${settings.value.termuxWorkDir.trimEnd('/')}/recordings/rec_${System.currentTimeMillis()}.$recordingFormat"
-                    OperatingMode.BUILT_IN_ANDROID ->
-                        File(builtInEngine.recordingsDir, "rec_${System.currentTimeMillis()}.$recordingFormat").absolutePath
-                    OperatingMode.MOBILE_PLUS_PC ->
-                        "recordings/rec_${System.currentTimeMillis()}.$recordingFormat"
-                }
-            } else null
-
-            val request = StreamRequest(
-                taskId = taskId,
-                profileId = profile.id,
-                platformName = profile.platform,
-                serverUrl = profile.serverUrl,
-                streamKey = streamKey,
-                mediaPaths = resolvedPaths,
-                resolution = profile.resolution,
-                fps = profile.fps,
-                videoBitrateKbps = profile.videoBitrateKbps,
-                audioBitrateKbps = profile.audioBitrateKbps,
-                encoderPreference = runCatching { EncoderPreference.valueOf(profile.encoderPreference) }
-                    .getOrDefault(EncoderPreference.AUTOMATIC),
+        streamLifecycleJob?.cancel()
+        streamLifecycleJob = viewModelScope.launch {
+            launchLiveStreamInternal(
+                profile = profile,
+                selectedMediaUuids = selectedMediaUuids,
                 loopMode = loopMode,
                 loopCount = loopCount,
                 transitionType = transitionType,
                 transitionDurationSec = transitionDurationSec,
-                audioMixer = _audioMixer.value,
-                watermark = _watermark.value,
                 recordSimultaneously = recordSimultaneously,
-                recordingFormat = recordingFormat,
-                recordingOutputPath = recPath
+                recordingFormat = recordingFormat
             )
+        }
+    }
 
-            repository.upsertTask(
-                StudioTaskEntity(
-                    taskId = taskId,
-                    engineDevice = mode.name,
-                    taskType = TaskType.STREAM.name,
-                    status = TaskStatus.STARTING.name,
-                    title = "${profile.name} (${loopMode.label})",
-                    outputPath = recPath
-                )
-            )
-
-            val isLocalMobileMode = mode == OperatingMode.MOBILE_ONLY || mode == OperatingMode.BUILT_IN_ANDROID
-            if (isLocalMobileMode) {
-                StudioForegroundService.start(
-                    appContext,
-                    title = "LoopCast Live: ${profile.name}",
-                    body = "${mode.label} • ${profile.resolution} @ ${profile.fps}fps",
-                    includeMic = _audioMixer.value.micEnabled
-                )
+    fun restartLiveStream(
+        profile: StreamProfileEntity,
+        selectedMediaUuids: List<String>,
+        loopMode: LoopMode,
+        loopCount: Int,
+        transitionType: TransitionType,
+        transitionDurationSec: Float,
+        recordSimultaneously: Boolean,
+        recordingFormat: String
+    ) {
+        streamLifecycleJob?.cancel()
+        streamLifecycleJob = viewModelScope.launch {
+            val mode = settings.value.operatingMode
+            val previousTaskId = activeEngine().telemetry.value.activeTaskId
+            activeEngine().stopStream()
+            if (!previousTaskId.isNullOrBlank()) {
+                repository.updateTaskState(previousTaskId, TaskStatus.CANCELLED.name, 1f, null)
             }
+            if (mode == OperatingMode.MOBILE_ONLY || mode == OperatingMode.BUILT_IN_ANDROID) {
+                StudioForegroundService.stop(appContext)
+            }
+            delay(350L)
+            launchLiveStreamInternal(
+                profile = profile,
+                selectedMediaUuids = selectedMediaUuids,
+                loopMode = loopMode,
+                loopCount = loopCount,
+                transitionType = transitionType,
+                transitionDurationSec = transitionDurationSec,
+                recordSimultaneously = recordSimultaneously,
+                recordingFormat = recordingFormat
+            )
+        }
+    }
 
-            val policy = settings.value.recoveryPolicy
-            var attempt = 0
-            var finalResult: EngineResult<String> = EngineResult.Failure("Not started")
+    private suspend fun launchLiveStreamInternal(
+        profile: StreamProfileEntity,
+        selectedMediaUuids: List<String>,
+        loopMode: LoopMode,
+        loopCount: Int,
+        transitionType: TransitionType,
+        transitionDurationSec: Float,
+        recordSimultaneously: Boolean,
+        recordingFormat: String
+    ) {
+        val mode = settings.value.operatingMode
+        val streamKey = repository.decryptStreamKey(profile)
+        if (streamKey.isBlank()) {
+            showBanner("Stream key is empty for '${profile.name}'. Edit the profile and add your stream key.", isError = true)
+            return
+        }
+        if (selectedMediaUuids.isEmpty()) {
+            showBanner("Select at least one video or playlist before starting a live stream.", isError = true)
+            return
+        }
+
+        val allMedia = mediaItems.value.associateBy { it.mediaUuid }
+        val resolvedPaths = mutableListOf<String>()
+        val missingNames = mutableListOf<String>()
+
+        for (uuid in selectedMediaUuids) {
+            val item = allMedia[uuid] ?: continue
+            if (mode == OperatingMode.MOBILE_PLUS_PC) {
+                val pcPath = item.pcRelativePath
+                if (!pcPath.isNullOrBlank() && item.isAvailableOnPc) {
+                    resolvedPaths += pcPath
+                } else if (item.localContentUri != null && settings.value.defaultTransferMethod != TransferMethod.UPLOAD_TO_PC) {
+                    ensureLanServerStarted()
+                    val lanUrl = lanMediaServer.registerMedia(item.mediaUuid, Uri.parse(item.localContentUri))
+                    if (lanUrl != null) resolvedPaths += lanUrl else missingNames += item.displayName
+                } else {
+                    missingNames += item.displayName
+                }
+            } else {
+                val staged = stageMobileUriForTermux(item)
+                if (staged != null) resolvedPaths += staged else missingNames += item.displayName
+            }
+        }
+
+        if (missingNames.isNotEmpty() || resolvedPaths.isEmpty()) {
+            val hint = if (mode == OperatingMode.MOBILE_PLUS_PC) {
+                "Upload these files to the PC in Playlists -> Transfer, or switch Transfer Method to Direct LAN Media Access."
+            } else {
+                "Re-pick missing local files in Playlists & Media Library."
+            }
+            showBanner(
+                "Unavailable media on ${mode.label}: ${missingNames.joinToString(", ")}",
+                isError = true,
+                troubleshooting = hint
+            )
+            return
+        }
+
+        val taskId = "stream_${UUID.randomUUID().toString().take(8)}"
+        val recPath = if (recordSimultaneously) {
+            when (mode) {
+                OperatingMode.MOBILE_ONLY ->
+                    "${settings.value.termuxWorkDir.trimEnd('/')}/recordings/rec_${System.currentTimeMillis()}.$recordingFormat"
+                OperatingMode.BUILT_IN_ANDROID ->
+                    File(builtInEngine.recordingsDir, "rec_${System.currentTimeMillis()}.$recordingFormat").absolutePath
+                OperatingMode.MOBILE_PLUS_PC ->
+                    "recordings/rec_${System.currentTimeMillis()}.$recordingFormat"
+            }
+        } else null
+
+        val request = StreamRequest(
+            taskId = taskId,
+            profileId = profile.id,
+            platformName = profile.platform,
+            serverUrl = profile.serverUrl,
+            streamKey = streamKey,
+            mediaPaths = resolvedPaths,
+            resolution = profile.resolution,
+            fps = profile.fps,
+            videoBitrateKbps = profile.videoBitrateKbps,
+            audioBitrateKbps = profile.audioBitrateKbps,
+            encoderPreference = runCatching { EncoderPreference.valueOf(profile.encoderPreference) }
+                .getOrDefault(EncoderPreference.AUTOMATIC),
+            loopMode = loopMode,
+            loopCount = loopCount,
+            transitionType = transitionType,
+            transitionDurationSec = transitionDurationSec,
+            audioMixer = _audioMixer.value,
+            watermark = _watermark.value,
+            recordSimultaneously = recordSimultaneously,
+            recordingFormat = recordingFormat,
+            recordingOutputPath = recPath
+        )
+
+        repository.upsertTask(
+            StudioTaskEntity(
+                taskId = taskId,
+                engineDevice = mode.name,
+                taskType = TaskType.STREAM.name,
+                status = TaskStatus.STARTING.name,
+                title = "${profile.name} (${loopMode.label})",
+                outputPath = recPath
+            )
+        )
+
+        val isLocalMobileMode = mode == OperatingMode.MOBILE_ONLY || mode == OperatingMode.BUILT_IN_ANDROID
+        if (isLocalMobileMode) {
+            StudioForegroundService.start(
+                appContext,
+                title = "LoopCast Live: ${profile.name}",
+                body = "${mode.label} • ${profile.resolution} @ ${profile.fps}fps",
+                includeMic = _audioMixer.value.micEnabled
+            )
+        }
+
+        val policy = settings.value.recoveryPolicy
+        var attempt = 0
+        var finalResult: EngineResult<String> = EngineResult.Failure("Not started")
+        try {
             while (attempt <= (if (policy.enabled) policy.maxRetries else 0)) {
                 finalResult = activeEngine().startStream(request)
                 if (finalResult is EngineResult.Success) break
+                val failure = finalResult as EngineResult.Failure
+                if (!isRetryableStreamFailure(failure.reason)) break
                 attempt++
                 if (!policy.enabled || attempt > policy.maxRetries) break
                 val backoffSec = (policy.initialBackoffSec * (1 shl (attempt - 1))).coerceAtMost(policy.maxBackoffSec)
                 repository.updateTaskState(taskId, TaskStatus.RECOVERING.name, 0f, "Retry $attempt/${policy.maxRetries} in ${backoffSec}s")
-                repository.log("Recovery", "WARN", "Stream launch error; safe retry $attempt/${policy.maxRetries} in ${backoffSec}s.")
+                repository.log("Recovery", "WARN", "Transient stream error; safe retry $attempt/${policy.maxRetries} in ${backoffSec}s.")
                 delay(backoffSec * 1000L)
             }
+        } catch (ce: CancellationException) {
+            repository.updateTaskState(taskId, TaskStatus.CANCELLED.name, 0f, "Cancelled before live start")
+            if (isLocalMobileMode) StudioForegroundService.stop(appContext)
+            throw ce
+        }
 
-            when (val res = finalResult) {
-                is EngineResult.Success -> {
-                    repository.updateTaskState(taskId, TaskStatus.RUNNING.name, 0f, null)
-                    showBanner(res.message)
-                }
-                is EngineResult.Failure -> {
-                    repository.updateTaskState(taskId, TaskStatus.FAILED.name, 0f, res.reason)
-                    if (isLocalMobileMode) StudioForegroundService.stop(appContext)
-                    showBanner(res.reason, isError = true, troubleshooting = res.troubleshooting)
-                }
+        when (val res = finalResult) {
+            is EngineResult.Success -> {
+                repository.updateTaskState(taskId, TaskStatus.RUNNING.name, 0f, null)
+                showBanner(res.message)
+            }
+            is EngineResult.Failure -> {
+                repository.updateTaskState(taskId, TaskStatus.FAILED.name, 0f, res.reason)
+                if (isLocalMobileMode) StudioForegroundService.stop(appContext)
+                showBanner(res.reason, isError = true, troubleshooting = res.troubleshooting)
             }
         }
     }
 
+    private fun isRetryableStreamFailure(reason: String): Boolean {
+        val lower = reason.lowercase()
+        val nonRetryable = lower.contains("invalid") ||
+            lower.contains("not connected") ||
+            lower.contains("not ready") ||
+            lower.contains("consent") ||
+            lower.contains("permission") ||
+            lower.contains("blocked unsafe") ||
+            lower.contains("not found") ||
+            lower.contains("rejected") ||
+            lower.contains("badname") ||
+            lower.contains("empty") ||
+            lower.contains("unsupported")
+        return !nonRetryable
+    }
+
     fun stopLiveStream() {
+        streamLifecycleJob?.cancel()
+        streamLifecycleJob = null
         viewModelScope.launch {
             val mode = settings.value.operatingMode
+            val currentTaskId = activeEngine().telemetry.value.activeTaskId
             val res = activeEngine().stopStream()
             if (mode == OperatingMode.MOBILE_ONLY || mode == OperatingMode.BUILT_IN_ANDROID) {
                 StudioForegroundService.stop(appContext)
             }
-            val currentTaskId = activeEngine().telemetry.value.activeTaskId
             if (!currentTaskId.isNullOrBlank()) {
                 repository.updateTaskState(currentTaskId, TaskStatus.CANCELLED.name, 1f, null)
             }
@@ -1472,31 +1557,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         if (finalStatus == TaskStatus.COMPLETED.name) 1f else 0.1f,
                         null
                     )
-                    repository.saveDownloadHistory(
-                        DownloadHistoryEntity(
-                            downloadId = taskId,
-                            url = plan.url,
-                            title = plan.title,
-                            formatId = plan.ytDlpFormatSelector,
-                            audioOnly = isAudioOnly,
-                            outputPath = done.localFilePath,
-                            engineDevice = opMode.name,
-                            status = finalStatus,
-                            fileSizeBytes = done.fileSizeBytes,
-                            errorMessage = null,
-                            createdAt = now,
-                            videoId = plan.videoId,
-                            channelName = plan.channelName,
-                            thumbnailUrl = plan.thumbnailUrl,
-                            downloadMode = plan.mode.name,
-                            resolution = done.resolutionLabel,
-                            formatExt = done.formatExt,
-                            durationSeconds = done.durationSeconds,
-                            lastPlaybackPositionMs = 0L,
-                            sha256Checksum = done.sha256Checksum,
-                            isVerifiedPlayable = done.isVerifiedPlayable
-                        )
+                    val historyEntry = DownloadHistoryEntity(
+                        downloadId = taskId,
+                        url = plan.url,
+                        title = plan.title,
+                        formatId = plan.ytDlpFormatSelector,
+                        audioOnly = isAudioOnly,
+                        outputPath = done.localFilePath,
+                        engineDevice = opMode.name,
+                        status = finalStatus,
+                        fileSizeBytes = done.fileSizeBytes,
+                        errorMessage = null,
+                        createdAt = now,
+                        videoId = plan.videoId,
+                        channelName = plan.channelName,
+                        thumbnailUrl = plan.thumbnailUrl,
+                        downloadMode = plan.mode.name,
+                        resolution = done.resolutionLabel,
+                        formatExt = done.formatExt,
+                        durationSeconds = done.durationSeconds,
+                        lastPlaybackPositionMs = 0L,
+                        sha256Checksum = done.sha256Checksum,
+                        isVerifiedPlayable = done.isVerifiedPlayable
                     )
+                    repository.saveDownloadHistory(historyEntry)
+                    if (finalStatus == TaskStatus.COMPLETED.name && isLocalMobileMode) {
+                        runCatching { repository.registerDownloadedMediaItem(historyEntry) }
+                    }
                     showBanner(result.message.ifBlank { "Saved '${plan.title}' to LoopCast Personal Media Library." })
                 }
                 is EngineResult.Failure -> {
@@ -1612,6 +1699,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     verified = act.verifiedPlayable
                 )
             }
+            all.filter { it.status == "COMPLETED" && it.isVerifiedPlayable && !it.audioOnly }
+                .forEach { entry -> runCatching { repository.registerDownloadedMediaItem(entry) } }
             _libraryStorageStats.value = mobileEngine.storageManager.getStorageStats()
             if (!silent) {
                 val issues = actions.count { it.newStatus != "COMPLETED" }
