@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -289,6 +290,11 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                AssistChip(
+                    onClick = { onNavigate(StudioDestination.LIVE_STUDIO) },
+                    label = { Text("Multi-Cam Live Studio") },
+                    leadingIcon = { Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
                 AssistChip(
                     onClick = { onNavigate(StudioDestination.PLAYLIST) },
                     label = { Text("Playlists & Transfer") },

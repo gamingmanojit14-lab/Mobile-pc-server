@@ -8,6 +8,7 @@
     <string name="mode_pc_title">Android + PC Server</string>
     <string name="mode_pc_desc">Connect your computer over LAN with PC-side approval and real-time progress sync.</string>
     <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_live_studio">Live Studio</string>
     <string name="nav_streaming">Live Stream</string>
     <string name="nav_playlist">Playlists</string>
     <string name="nav_downloader">Downloader</string>

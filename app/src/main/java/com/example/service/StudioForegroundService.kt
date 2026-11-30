@@ -62,6 +62,8 @@ class StudioForegroundService : Service() {
         val statusTitle = intent?.getStringExtra(EXTRA_TITLE) ?: "LoopCast Studio Active"
         val statusBody = intent?.getStringExtra(EXTRA_BODY) ?: "Processing media pipeline in foreground"
         val includeMic = intent?.getBooleanExtra(EXTRA_INCLUDE_MIC, false) ?: false
+        val includeCamera = intent?.getBooleanExtra(EXTRA_INCLUDE_CAMERA, false) ?: false
+        val includeMediaProjection = intent?.getBooleanExtra(EXTRA_INCLUDE_MEDIA_PROJECTION, false) ?: false
         val dataSyncOnly = intent?.getBooleanExtra(EXTRA_DATA_SYNC_ONLY, false) ?: false
 
         val notification = buildNotification(statusTitle, statusBody)
@@ -79,6 +81,16 @@ class StudioForegroundService : Service() {
             ) == PackageManager.PERMISSION_GRANTED
             if (!dataSyncOnly && includeMic && hasMicPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            val hasCamPerm = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!dataSyncOnly && includeCamera && hasCamPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
+            if (!dataSyncOnly && includeMediaProjection) {
+                serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             }
         }
 
@@ -167,6 +179,8 @@ class StudioForegroundService : Service() {
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_BODY = "extra_body"
         const val EXTRA_INCLUDE_MIC = "extra_include_mic"
+        const val EXTRA_INCLUDE_CAMERA = "extra_include_camera"
+        const val EXTRA_INCLUDE_MEDIA_PROJECTION = "extra_include_media_projection"
         const val EXTRA_DATA_SYNC_ONLY = "extra_data_sync_only"
 
         fun start(
@@ -174,6 +188,8 @@ class StudioForegroundService : Service() {
             title: String,
             body: String,
             includeMic: Boolean = false,
+            includeCamera: Boolean = false,
+            includeMediaProjection: Boolean = false,
             dataSyncOnly: Boolean = false
         ) {
             val intent = Intent(context, StudioForegroundService::class.java).apply {
@@ -181,6 +197,8 @@ class StudioForegroundService : Service() {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_BODY, body)
                 putExtra(EXTRA_INCLUDE_MIC, includeMic)
+                putExtra(EXTRA_INCLUDE_CAMERA, includeCamera)
+                putExtra(EXTRA_INCLUDE_MEDIA_PROJECTION, includeMediaProjection)
                 putExtra(EXTRA_DATA_SYNC_ONLY, dataSyncOnly)
             }
             runCatching {

@@ -42,6 +42,7 @@ from .security import (
     is_private_lan_ip,
     sanitize_filename,
 )
+from .broadcast_hub import PcBroadcastHub
 from .ytdlp_engine import YtDlpPcEngine
 
 DISCOVERY_UDP_PORT = 47821
@@ -667,5 +668,117 @@ table{{width:100%;border-collapse:collapse;}} td,th{{border-bottom:1px solid #26
                 ffmpeg_engine.push_phone_mic_pcm(pcm_frame)
         except WebSocketDisconnect:
             db.add_log("AudioTransport", "INFO", "Phone microphone WebSocket audio channel disconnected.")
+
+    # --- Only PC Mode Broadcast Hub (Multi-Cam, Scenes, Wireless Cameras, Pro Mixer) ---
+
+    @app.get("/api/v1/broadcast/state")
+    async def broadcast_state(_dev: dict = Depends(require_auth)):
+        return broadcast_hub.refresh_os_devices()
+
+    @app.post("/api/v1/broadcast/camera/switch")
+    async def broadcast_camera_switch(body: dict[str, str], _dev: dict = Depends(require_auth)):
+        cid = body.get("channel_id", "")
+        ok, msg = broadcast_hub.switch_program_camera(cid)
+        if not ok:
+            raise HTTPException(status_code=404, detail=msg)
+        return {"ok": True, "message": msg}
+
+    @app.post("/api/v1/broadcast/scene")
+    async def broadcast_scene(body: dict[str, str], _dev: dict = Depends(require_auth)):
+        return broadcast_hub.select_scene(
+            body.get("layout_type", "SINGLE_FULL"),
+            body.get("transition_mode", "CUT"),
+        )
+
+    @app.post("/api/v1/broadcast/audio/channel")
+    async def broadcast_audio_channel(body: dict[str, Any], _dev: dict = Depends(require_auth)):
+        return broadcast_hub.update_audio_channel(body)
+
+    @app.post("/api/v1/broadcast/audio/dsp")
+    async def broadcast_audio_dsp(body: dict[str, Any], _dev: dict = Depends(require_auth)):
+        return broadcast_hub.update_mic_dsp(body)
+
+    @app.post("/api/v1/broadcast/wireless/approve/{request_id}")
+    async def broadcast_wireless_approve(request_id: str, _dev: dict = Depends(require_auth)):
+        ok, data = broadcast_hub.approve_wireless_join(request_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail=data["message"])
+        return {"ok": True, "message": "Wireless camera approved on PC Hub."}
+
+    @app.post("/api/v1/broadcast/wireless/reject/{request_id}")
+    async def broadcast_wireless_reject(request_id: str, _dev: dict = Depends(require_auth)):
+        ok, data = broadcast_hub.reject_wireless_join(request_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail=data["message"])
+        return {"ok": True, "message": "Wireless camera rejected."}
+
+    @app.get("/cam/join", response_class=HTMLResponse)
+    async def pc_wireless_cam_join_page(pin: str = Query("")):
+        safe_pin = html.escape("".join(c for c in pin if c.isdigit())[:6])
+        return HTMLResponse(
+            f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LoopCast PC Wireless Camera</title>
+<style>body{{background:#0b0f17;color:#fff;font-family:system-ui;padding:16px}}.card{{max-width:460px;margin:0 auto;background:#141b29;border:1px solid #263147;border-radius:14px;padding:16px}}input,select,button{{width:100%;margin-top:8px;padding:10px;border-radius:8px;border:1px solid #33415c;background:#0b101b;color:#fff}}button{{background:#00d4ff;color:#04101a;font-weight:700;border:none}}</style>
+</head><body><div class="card"><h2>LoopCast PC Wireless Camera</h2>
+<input id="pin" maxlength="6" value="{safe_pin}" placeholder="6-digit PC Wireless PIN">
+<input id="devName" value="Guest Phone Camera">
+<select id="facing"><option value="environment">Rear Camera</option><option value="user">Front Camera</option></select>
+<select id="res"><option value="1280x720">720p HD</option><option value="854x480">480p SD</option></select>
+<button onclick="reqJoin()">Connect Camera to PC</button><p id="st">Ready</p><video id="v" autoplay playsinline muted style="width:100%;border-radius:8px;background:#000"></video>
+</div><script>
+async function reqJoin(){{const st=document.getElementById('st');if(!navigator.mediaDevices){{st.textContent='Open via HTTPS to enable camera capture.';return;}}
+const ms=await navigator.mediaDevices.getUserMedia({{video:{{facingMode:document.getElementById('facing').value}},audio:true}});document.getElementById('v').srcObject=ms;
+const r=await fetch('/api/v1/cam/join-request',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{pin:document.getElementById('pin').value,device_name:document.getElementById('devName').value,camera_facing:document.getElementById('facing').value,resolution:document.getElementById('res').value,mic_enabled:true}})}});
+const d=await r.json();st.textContent=d.message||'Submitted';if(!r.ok)return;
+const t=setInterval(async()=>{{const sr=await fetch('/api/v1/cam/join-status?request_id='+encodeURIComponent(d.request_id));const sj=await sr.json();
+if(sj.status==='APPROVED'){{clearInterval(t);st.textContent='Approved! Streaming to PC';const p=location.protocol==='https:'?'wss:':'ws:';
+const ws=new WebSocket(p+'//'+location.host+'/ws/cam/ingest?token='+encodeURIComponent(sj.token));ws.binaryType='arraybuffer';
+const c=document.createElement('canvas');c.width=1280;c.height=720;const ctx=c.getContext('2d');const vid=document.getElementById('v');
+ws.onopen=()=>setInterval(()=>{{if(ws.readyState!==1||vid.readyState<2)return;ctx.drawImage(vid,0,0,1280,720);c.toBlob(async b=>{{if(!b)return;const ab=await b.arrayBuffer();const pkt=new Uint8Array(ab.byteLength+1);pkt[0]=1;pkt.set(new Uint8Array(ab),1);ws.send(pkt.buffer)}},'image/jpeg',0.72)}},66);
+}}else if(sj.status==='REJECTED'){{clearInterval(t);st.textContent='Rejected on PC';}}}},1200);}}
+</script></body></html>"""
+        )
+
+    @app.post("/api/v1/cam/join-request")
+    async def pc_cam_join_request(request: Request, body: dict[str, Any]):
+        remote_ip = request.client.host if request.client else "127.0.0.1"
+        ok, data = broadcast_hub.submit_wireless_join_request(
+            pin=str(body.get("pin", "")),
+            device_name=str(body.get("device_name", "")),
+            camera_facing=str(body.get("camera_facing", "environment")),
+            resolution=str(body.get("resolution", "1280x720")),
+            mic_enabled=bool(body.get("mic_enabled", True)),
+            remote_addr=remote_ip,
+        )
+        if not ok:
+            raise HTTPException(status_code=401, detail=data["message"])
+        return data
+
+    @app.get("/api/v1/cam/join-status")
+    async def pc_cam_join_status(request_id: str = Query(...)):
+        rec = broadcast_hub.pending_cam_requests.get(request_id)
+        if not rec:
+            raise HTTPException(status_code=404, detail="Request not found.")
+        return {
+            "request_id": request_id,
+            "status": rec["state"],
+            "token": rec["token"] if rec["state"] == "APPROVED" else None,
+            "channel_id": rec["channel_id"] if rec["state"] == "APPROVED" else None,
+        }
+
+    @app.websocket("/ws/cam/ingest")
+    async def ws_pc_cam_ingest(websocket: WebSocket, token: str = Query("")):
+        rec = broadcast_hub.register_ws_session(token)
+        if not rec:
+            await websocket.close(code=4401)
+            return
+        channel_id = rec["channel_id"]
+        await websocket.accept()
+        try:
+            while True:
+                data = await websocket.receive_bytes()
+                broadcast_hub.handle_ws_binary_packet(channel_id, data)
+        except WebSocketDisconnect:
+            broadcast_hub.unregister_ws_session(channel_id)
 
     return app

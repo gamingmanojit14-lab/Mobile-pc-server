@@ -89,6 +89,7 @@ import com.example.ui.components.StatusLedBadge
 import com.example.ui.components.StudioBannerHost
 import com.example.ui.components.StudioDestination
 import com.example.ui.screens.AudioMixerScreen
+import com.example.ui.screens.BroadcastStudioScreen
 import com.example.ui.screens.ConverterScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DownloaderScreen
@@ -611,6 +612,9 @@ private fun LoopCastStudioRootContent(
                             ) {
                                 composable(StudioDestination.DASHBOARD.route) {
                                     DashboardScreen(viewModel = viewModel, onNavigate = navigateTo)
+                                }
+                                composable(StudioDestination.LIVE_STUDIO.route) {
+                                    BroadcastStudioScreen(viewModel = viewModel)
                                 }
                                 composable(StudioDestination.LIVE_STREAMING.route) {
                                     LiveStreamingScreen(viewModel = viewModel)

@@ -13,11 +13,18 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Microphone Audio Capture (requested at runtime before capture) -->
+    <!-- Camera, Microphone & Bluetooth Headset Routing (requested at runtime where required) -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <!-- Official Termux RUN_COMMAND Integration (Mobile Only Mode) -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
@@ -51,6 +58,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:label="@string/app_name"
+            android:resizeableActivity="true"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -61,7 +69,7 @@
         <service
             android:name=".service.StudioForegroundService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback|dataSync|microphone" />
+            android:foregroundServiceType="mediaPlayback|dataSync|microphone|camera|mediaProjection" />
 
         <receiver
             android:name=".service.TermuxResultReceiver"

@@ -22,6 +22,8 @@ import com.example.data.prefs.PcServerProfileConfig
 import com.example.data.prefs.StudioPreferences
 import com.example.data.prefs.StudioSettings
 import com.example.data.repository.StudioRepository
+import com.example.ecosystem.EcosystemEvent
+import com.example.ecosystem.StudioEcosystemManager
 import com.example.engine.BuiltInAndroidEngine
 import com.example.engine.EngineResult
 import com.example.engine.LanMediaServer
@@ -116,6 +118,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val lanMediaServer = LanMediaServer(appContext)
     val pcInstallerServer = PcInstallerHttpServer(appContext)
     val micAudioStreamer = MicAudioStreamer(appContext, pcApiClient)
+    val ecosystem: StudioEcosystemManager by lazy {
+        StudioEcosystemManager(
+            context = appContext,
+            pcApiClient = pcApiClient,
+            onStatusBanner = { msg, isErr -> showBanner(msg, isError = isErr) }
+        )
+    }
 
     val streamProfiles: StateFlow<List<StreamProfileEntity>> = repository.streamProfiles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -237,6 +246,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             _audioMixer.update {
                 it.copy(micPermissionGranted = micAudioStreamer.hasRecordAudioPermission())
+            }
+            ecosystem.initialize(watermarkProvider = { _watermark.value }, remotePcEngine = remotePcEngine)
+            ecosystem.onModeChanged(
+                mode = persisted.operatingMode,
+                scope = viewModelScope,
+                pcStatus = remotePcEngine.pcStatus.value,
+                pcHealth = remotePcEngine.systemHealth.value,
+                remotePcEngine = remotePcEngine
+            )
+        }
+        viewModelScope.launch {
+            ecosystem.eventBus.events.collect { evt ->
+                if (evt is EcosystemEvent.PipelineLog) {
+                    repository.log(evt.source, evt.level, evt.message)
+                }
             }
         }
         viewModelScope.launch {
@@ -381,6 +405,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             OperatingMode.MOBILE_PLUS_PC -> autoReconnectSavedPc()
         }
+        ecosystem.onModeChanged(
+            mode = mode,
+            scope = viewModelScope,
+            pcStatus = remotePcEngine.pcStatus.value,
+            pcHealth = remotePcEngine.systemHealth.value,
+            remotePcEngine = remotePcEngine
+        )
         showBanner("Switched processing mode to ${mode.label}.")
     }
 
@@ -393,6 +424,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 OperatingMode.BUILT_IN_ANDROID -> builtInEngine.ensureInitialized()
                 OperatingMode.MOBILE_PLUS_PC -> autoReconnectSavedPc()
             }
+            ecosystem.onModeChanged(
+                mode = selectedMode,
+                scope = viewModelScope,
+                pcStatus = remotePcEngine.pcStatus.value,
+                pcHealth = remotePcEngine.systemHealth.value,
+                remotePcEngine = remotePcEngine
+            )
         }
     }
 
@@ -1285,7 +1323,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleLiveMicCapture() {
-        if (micAudioStreamer.isCapturing) {
+        val state = _audioMixer.value
+        val wasCapturing = ecosystem.proAudioMixer.isMicCapturing || micAudioStreamer.isCapturing
+        if (wasCapturing) {
+            if (ecosystem.proAudioMixer.isMicCapturing) {
+                ecosystem.proAudioMixer.stopMicCapture()
+            }
             micAudioStreamer.stopCapture()
             _audioMixer.update {
                 it.copy(micEnabled = false, micLevelDb = -60f, micClipping = false, micTransportConnected = false)
@@ -1293,30 +1336,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             showBanner("Microphone capture stopped.")
             return
         }
-        val state = _audioMixer.value
         val streamToPc = settings.value.operatingMode == OperatingMode.MOBILE_PLUS_PC &&
             state.transmitPhoneMicToPc &&
             remotePcEngine.pcStatus.value.connected
 
-        val gainMult = (state.micVolume * Math.pow(10.0, state.micGainDb / 20.0)).toFloat().coerceIn(0f, 3f)
-        val started = micAudioStreamer.startCapture(
+        val started = ecosystem.toggleUnifiedMic(
             scope = viewModelScope,
-            streamToPc = streamToPc,
-            gainMultiplier = gainMult
-        ) { tel ->
+            audioMixer = state.copy(transmitPhoneMicToPc = streamToPc)
+        ) { levelDb, clipping, pcConnected ->
             _audioMixer.update {
                 it.copy(
-                    micEnabled = tel.capturing,
-                    micLevelDb = tel.levelDb,
-                    micClipping = tel.clipping,
-                    micTransportConnected = tel.pcTransportConnected
+                    micEnabled = true,
+                    micLevelDb = levelDb,
+                    micClipping = clipping,
+                    micTransportConnected = pcConnected
                 )
             }
         }
         if (started) {
             showBanner(
-                if (streamToPc) "Android mic active & transmitting low-latency PCM audio to PC Server."
-                else "Android microphone capture active with real-time VU metering."
+                if (streamToPc) "Android mic active with voice DSP & streaming PCM to PC Server."
+                else "Android microphone active with DSP noise suppression & real-time VU metering."
             )
         } else {
             showBanner("Could not start microphone capture. Grant RECORD_AUDIO permission.", isError = true)
@@ -2151,6 +2191,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        ecosystem.shutdown()
         micAudioStreamer.stopCapture()
         lanMediaServer.stop()
         pcInstallerServer.stop()

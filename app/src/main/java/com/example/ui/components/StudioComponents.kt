@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Transform
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -73,8 +74,9 @@ enum class StudioDestination(
     val showInBottomBar: Boolean = false
 ) {
     DASHBOARD("dashboard", "Dashboard", Icons.Default.Dashboard, true),
+    LIVE_STUDIO("live_studio", "Live Studio", Icons.Default.Videocam, true),
     LIVE_STREAMING("live_streaming", "Live Stream", Icons.Default.LiveTv, true),
-    PLAYLIST("playlist", "Playlists", Icons.Default.PlaylistPlay, true),
+    PLAYLIST("playlist", "Playlists", Icons.Default.PlaylistPlay, false),
     DOWNLOADER("downloader", "Downloader", Icons.Default.Download, true),
     MEDIA_LIBRARY("media_library", "Media Library", Icons.Default.VideoLibrary, false),
     AUDIO_MIXER("audio_mixer", "Audio Mixer", Icons.Default.GraphicEq, false),

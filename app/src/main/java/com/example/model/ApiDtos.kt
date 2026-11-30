@@ -265,3 +265,62 @@ data class ServerLogLineDto(
     @Json(name = "source") val source: String,
     @Json(name = "message") val message: String
 )
+
+@JsonClass(generateAdapter = true)
+data class PcCameraChannelDto(
+    @Json(name = "channel_id") val channelId: String,
+    @Json(name = "label") val label: String,
+    @Json(name = "source_type") val sourceType: String,
+    @Json(name = "status") val status: String,
+    @Json(name = "resolution") val resolution: String = "1280x720",
+    @Json(name = "fps") val fps: Int = 30,
+    @Json(name = "is_receiving_frames") val isReceivingFrames: Boolean = false,
+    @Json(name = "error") val error: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PcWirelessPendingDto(
+    @Json(name = "request_id") val requestId: String,
+    @Json(name = "device_name") val deviceName: String,
+    @Json(name = "camera_facing") val cameraFacing: String = "environment",
+    @Json(name = "resolution") val resolution: String = "1280x720",
+    @Json(name = "mic_enabled") val micEnabled: Boolean = true,
+    @Json(name = "remote_address") val remoteAddress: String = "",
+    @Json(name = "state") val state: String = "PENDING_APPROVAL"
+)
+
+@JsonClass(generateAdapter = true)
+data class PcBroadcastHubStateDto(
+    @Json(name = "max_concurrent_cameras") val maxConcurrentCameras: Int = 4,
+    @Json(name = "program_channel_id") val programChannelId: String? = null,
+    @Json(name = "preview_channel_id") val previewChannelId: String? = null,
+    @Json(name = "active_layout") val activeLayout: String = "SINGLE_FULL",
+    @Json(name = "transition_mode") val transitionMode: String = "CUT",
+    @Json(name = "wireless_pin") val wirelessPin: String = "",
+    @Json(name = "wireless_join_url") val wirelessJoinUrl: String = "",
+    @Json(name = "cameras") val cameras: List<PcCameraChannelDto> = emptyList(),
+    @Json(name = "pending_wireless_requests") val pendingWirelessRequests: List<PcWirelessPendingDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class PcAudioChannelUpdateDto(
+    @Json(name = "channel_id") val channelId: String,
+    @Json(name = "enabled") val enabled: Boolean,
+    @Json(name = "muted") val muted: Boolean,
+    @Json(name = "volume") val volume: Float,
+    @Json(name = "gain_db") val gainDb: Float,
+    @Json(name = "route_to_broadcast") val routeToBroadcast: Boolean,
+    @Json(name = "route_to_monitor") val routeToMonitor: Boolean,
+    @Json(name = "route_to_recording") val routeToRecording: Boolean
+)
+
+@JsonClass(generateAdapter = true)
+data class PcMicDspUpdateDto(
+    @Json(name = "noise_suppression_enabled") val noiseSuppressionEnabled: Boolean,
+    @Json(name = "level") val level: String,
+    @Json(name = "noise_gate_threshold_db") val noiseGateThresholdDb: Float,
+    @Json(name = "high_pass_cutoff_hz") val highPassCutoffHz: Float,
+    @Json(name = "compressor_ratio") val compressorRatio: Float,
+    @Json(name = "audio_ducking_enabled") val audioDuckingEnabled: Boolean
+)
+

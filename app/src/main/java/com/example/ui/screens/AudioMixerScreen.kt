@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,8 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.VolumeOff
@@ -28,15 +31,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ecosystem.NoiseSuppressionLevel
 import com.example.model.AudioRoutingMode
 import com.example.model.MicSource
 import com.example.model.OperatingMode
@@ -54,9 +60,14 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AudioMixerScreen(viewModel: StudioViewModel) {
+    val ecosystem = viewModel.ecosystem
+    val scope = rememberCoroutineScope()
     val mixer by viewModel.audioMixer.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val pcStatus by viewModel.pcStatus.collectAsStateWithLifecycle()
+    val headphoneStatus by ecosystem.headphoneStatus.collectAsStateWithLifecycle()
+    val micDsp by ecosystem.micDspConfig.collectAsStateWithLifecycle()
+    val proChannels by ecosystem.proAudioChannels.collectAsStateWithLifecycle()
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -76,7 +87,7 @@ fun AudioMixerScreen(viewModel: StudioViewModel) {
         StudioPanelCard(accentBorder = ElectricCyan.copy(alpha = 0.5f)) {
             StudioSectionHeader(
                 title = "Master Audio Routing",
-                subtitle = "Independent FFmpeg amix pipeline for Video & Microphone channels"
+                subtitle = "Independent FFmpeg & DSP amix pipeline for Video, Game, and Microphone channels"
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AudioRoutingMode.entries.forEach { mode ->
@@ -86,6 +97,52 @@ fun AudioMixerScreen(viewModel: StudioViewModel) {
                         label = { Text(mode.label) }
                     )
                 }
+            }
+        }
+
+        // Headphone-Only Local Monitoring Safety Guard
+        StudioPanelCard(
+            accentBorder = if (headphoneStatus.monitoringActuallyActive) StudioEmerald else SignalAmber.copy(alpha = 0.6f)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Headphones, contentDescription = "Headphone Monitor", tint = ElectricCyan)
+                    Column {
+                        Text("Headphone-Only Local Monitor", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${headphoneStatus.outputType.label} • ${headphoneStatus.deviceName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (headphoneStatus.connected) StudioEmerald else SignalAmber
+                        )
+                    }
+                }
+                Switch(
+                    checked = headphoneStatus.monitoringEnabled,
+                    onCheckedChange = { enabled -> ecosystem.toggleHeadphoneMonitoring(enabled) },
+                    modifier = Modifier.testTag("headphone_monitor_switch")
+                )
+            }
+            if (!headphoneStatus.blockedReason.isNullOrBlank()) {
+                Text(
+                    text = headphoneStatus.blockedReason!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SignalAmber
+                )
+            }
+            if (headphoneStatus.connected) {
+                Text(
+                    "Monitor Volume: ${(headphoneStatus.monitorVolume * 100).toInt()}% (Speaker output strictly disabled)",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Slider(
+                    value = headphoneStatus.monitorVolume,
+                    onValueChange = { ecosystem.headphoneMonitor.setMonitorVolume(it) },
+                    valueRange = 0f..1.4f
+                )
             }
         }
 
@@ -145,15 +202,18 @@ fun AudioMixerScreen(viewModel: StudioViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Audio Monitoring", style = MaterialTheme.typography.bodyMedium)
+                Text("Audio Monitoring (Headphones Only)", style = MaterialTheme.typography.bodyMedium)
                 Switch(
                     checked = mixer.videoMonitorEnabled,
-                    onCheckedChange = { m -> viewModel.updateAudioMixerState { it.copy(videoMonitorEnabled = m) } }
+                    onCheckedChange = { m ->
+                        viewModel.updateAudioMixerState { it.copy(videoMonitorEnabled = m) }
+                        if (m) ecosystem.toggleHeadphoneMonitoring(true)
+                    }
                 )
             }
         }
 
-        // Channel 2: Microphone Audio (Real AudioRecord Capture + PC WebSocket Transport)
+        // Channel 2: Microphone Audio (Real AudioRecord Capture + DSP + PC WebSocket Transport)
         StudioPanelCard(accentBorder = if (mixer.micEnabled) BroadcastCrimson else null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -255,6 +315,140 @@ fun AudioMixerScreen(viewModel: StudioViewModel) {
                 valueRange = -12f..18f
             )
         }
+
+        // Mic-Only Noise Suppression & Voice DSP Card
+        StudioPanelCard(accentBorder = if (micDsp.noiseSuppressionEnabled) StudioEmerald.copy(alpha = 0.55f) else null) {
+            StudioSectionHeader(
+                title = "Mic-Only Noise Suppression & DSP",
+                subtitle = "Applied strictly to Microphone inputs. Game Audio & Main Video Audio remain untouched.",
+                trailing = {
+                    Switch(
+                        checked = micDsp.noiseSuppressionEnabled,
+                        onCheckedChange = { on -> ecosystem.updateMicDsp(scope) { it.copy(noiseSuppressionEnabled = on) } },
+                        modifier = Modifier.testTag("mic_ns_toggle")
+                    )
+                }
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NoiseSuppressionLevel.entries.forEach { lvl ->
+                    FilterChip(
+                        selected = micDsp.level == lvl,
+                        onClick = { ecosystem.proAudioMixer.setNoiseSuppressionLevel(lvl) },
+                        label = { Text(lvl.name) }
+                    )
+                }
+            }
+            Text(
+                "Hardware Effects: NS=${if (micDsp.hardwareNsActive) "ON" else "SW"} • AEC=${if (micDsp.hardwareAecActive) "ON" else "OFF"} • AGC=${if (micDsp.hardwareAgcActive) "ON" else "OFF"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = ElectricCyan
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Voice Clarity High-Pass (${micDsp.highPassCutoffHz.toInt()} Hz)", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = micDsp.voiceClarityHighPassEnabled,
+                    onCheckedChange = { on -> ecosystem.updateMicDsp(scope) { it.copy(voiceClarityHighPassEnabled = on) } }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Audio Ducking (Lower Game/Video when speaking)", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = micDsp.audioDuckingEnabled,
+                    onCheckedChange = { on -> ecosystem.updateMicDsp(scope) { it.copy(audioDuckingEnabled = on) } },
+                    modifier = Modifier.testTag("audio_ducking_toggle")
+                )
+            }
+            Text(
+                String.format(Locale.US, "Noise Gate Threshold: %.0f dB", micDsp.noiseGateThresholdDb),
+                style = MaterialTheme.typography.labelLarge
+            )
+            Slider(
+                value = micDsp.noiseGateThresholdDb,
+                onValueChange = { th -> ecosystem.updateMicDsp(scope) { it.copy(noiseGateThresholdDb = th) } },
+                valueRange = -60f..-20f
+            )
+        }
+
+        // Pro 8-Channel Audio Matrix
+        StudioPanelCard {
+            StudioSectionHeader(
+                title = "Pro 8-Channel Audio Matrix",
+                subtitle = "Per-channel Gain, Mute, Live VU Meter & Broadcast/Monitor/Record Routing"
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                proChannels.forEach { ch ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ch.label, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "${ch.statusNote} • ${if (ch.noiseSuppressionApplied) "DSP NS Active" else "Clean Unprocessed"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (ch.noiseSuppressionApplied) StudioEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { ecosystem.updateProChannel(ch.channelId, scope) { it.copy(muted = !it.muted) } },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text(if (ch.muted) "Unmute" else "Mute")
+                                }
+                            }
+                            AudioVuMeterBar(levelDb = ch.levelDb, clipping = ch.clipping)
+                            Slider(
+                                value = ch.volume,
+                                onValueChange = { v -> ecosystem.updateProChannel(ch.channelId, scope) { it.copy(volume = v) } },
+                                valueRange = 0f..2f
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = ch.enabled,
+                                    onClick = { ecosystem.updateProChannel(ch.channelId, scope) { it.copy(enabled = !it.enabled) } },
+                                    label = { Text(if (ch.enabled) "ON" else "OFF") }
+                                )
+                                FilterChip(
+                                    selected = ch.routeToBroadcast,
+                                    onClick = { ecosystem.updateProChannel(ch.channelId, scope) { it.copy(routeToBroadcast = !it.routeToBroadcast) } },
+                                    label = { Text("Broadcast") }
+                                )
+                                FilterChip(
+                                    selected = ch.routeToMonitor,
+                                    onClick = { ecosystem.updateProChannel(ch.channelId, scope) { it.copy(routeToMonitor = !it.routeToMonitor) } },
+                                    label = { Text("Monitor") }
+                                )
+                                FilterChip(
+                                    selected = ch.routeToRecording,
+                                    onClick = { ecosystem.updateProChannel(ch.channelId, scope) { it.copy(routeToRecording = !it.routeToRecording) } },
+                                    label = { Text("Record") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(12.dp))
     }
 }
+

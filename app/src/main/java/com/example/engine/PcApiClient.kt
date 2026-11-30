@@ -9,7 +9,10 @@ import com.example.model.DownloadProbeResponseDto
 import com.example.model.PairApprovalStatusDto
 import com.example.model.PairRequestDto
 import com.example.model.PairResponseDto
+import com.example.model.PcAudioChannelUpdateDto
+import com.example.model.PcBroadcastHubStateDto
 import com.example.model.PcMediaFileDto
+import com.example.model.PcMicDspUpdateDto
 import com.example.model.PlaylistSyncDto
 import com.example.model.RemoteTaskDto
 import com.example.model.ScheduleSyncDto
@@ -111,6 +114,27 @@ interface LoopCastPcApiService {
 
     @POST("api/v1/server/stop")
     suspend fun stopServer(): Response<ServerActionResponseDto>
+
+    @GET("api/v1/broadcast/state")
+    suspend fun getBroadcastHubState(): Response<PcBroadcastHubStateDto>
+
+    @POST("api/v1/broadcast/camera/switch")
+    suspend fun switchBroadcastCamera(@Body body: Map<String, String>): Response<ServerActionResponseDto>
+
+    @POST("api/v1/broadcast/scene")
+    suspend fun selectBroadcastScene(@Body body: Map<String, String>): Response<ServerActionResponseDto>
+
+    @POST("api/v1/broadcast/audio/channel")
+    suspend fun updateBroadcastAudioChannel(@Body body: PcAudioChannelUpdateDto): Response<ServerActionResponseDto>
+
+    @POST("api/v1/broadcast/audio/dsp")
+    suspend fun updateBroadcastMicDsp(@Body body: PcMicDspUpdateDto): Response<ServerActionResponseDto>
+
+    @POST("api/v1/broadcast/wireless/approve/{requestId}")
+    suspend fun approveBroadcastWireless(@Path("requestId") requestId: String): Response<ServerActionResponseDto>
+
+    @POST("api/v1/broadcast/wireless/reject/{requestId}")
+    suspend fun rejectBroadcastWireless(@Path("requestId") requestId: String): Response<ServerActionResponseDto>
 }
 
 data class PcEndpointConfig(

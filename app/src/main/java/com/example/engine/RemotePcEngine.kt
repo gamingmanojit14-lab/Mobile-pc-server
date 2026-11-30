@@ -1,6 +1,8 @@
 package com.example.engine
 
 import android.os.Build
+import com.example.ecosystem.MicDspConfig
+import com.example.ecosystem.ProAudioChannelState
 import com.example.model.AudioMixUpdateDto
 import com.example.model.AudioMixerState
 import com.example.model.AudioRoutingMode
@@ -12,7 +14,10 @@ import com.example.model.OperatingMode
 import com.example.model.PairApprovalState
 import com.example.model.PairRequestDto
 import com.example.model.PairResponseDto
+import com.example.model.PcAudioChannelUpdateDto
+import com.example.model.PcBroadcastHubStateDto
 import com.example.model.PcMediaFileDto
+import com.example.model.PcMicDspUpdateDto
 import com.example.model.PcServerStatus
 import com.example.model.PlaylistSyncDto
 import com.example.model.RemoteDownloadEvent
@@ -922,6 +927,87 @@ class RemotePcEngine(
             disconnectKeepPcJobsRunning()
             EngineResult.Success(Unit)
         }.getOrElse { EngineResult.Failure("Token revocation error: ${it.message}") }
+    }
+
+    suspend fun fetchBroadcastHubState(): EngineResult<PcBroadcastHubStateDto> {
+        val api = apiClient.getApi() ?: return EngineResult.Failure("Not connected to a PC Server.")
+        return runCatching {
+            val resp = api.getBroadcastHubState()
+            if (resp.isSuccessful && resp.body() != null) EngineResult.Success(resp.body()!!)
+            else EngineResult.Failure("PC Broadcast Hub unavailable (HTTP ${resp.code()}).")
+        }.getOrElse { EngineResult.Failure("PC Broadcast Hub error: ${it.message}") }
+    }
+
+    suspend fun switchPcProgramCamera(channelId: String): EngineResult<String> {
+        val api = apiClient.getApi() ?: return EngineResult.Failure("Not connected to a PC Server.")
+        return runCatching {
+            val resp = api.switchBroadcastCamera(mapOf("channel_id" to channelId))
+            if (resp.isSuccessful) EngineResult.Success(resp.body()?.message ?: "Switched PC camera")
+            else EngineResult.Failure("Failed switching PC camera (HTTP ${resp.code()}).")
+        }.getOrElse { EngineResult.Failure("PC camera switch error: ${it.message}") }
+    }
+
+    suspend fun selectPcScene(layoutType: String, transitionMode: String): EngineResult<String> {
+        val api = apiClient.getApi() ?: return EngineResult.Failure("Not connected to a PC Server.")
+        return runCatching {
+            val resp = api.selectBroadcastScene(mapOf("layout_type" to layoutType, "transition_mode" to transitionMode))
+            if (resp.isSuccessful) EngineResult.Success("Scene updated on PC")
+            else EngineResult.Failure("PC scene update failed (HTTP ${resp.code()}).")
+        }.getOrElse { EngineResult.Failure("PC scene error: ${it.message}") }
+    }
+
+    suspend fun updatePcBroadcastAudioChannel(ch: ProAudioChannelState): EngineResult<Unit> {
+        val api = apiClient.getApi() ?: return EngineResult.Failure("Not connected to a PC Server.")
+        return runCatching {
+            val resp = api.updateBroadcastAudioChannel(
+                PcAudioChannelUpdateDto(
+                    channelId = ch.channelId,
+                    enabled = ch.enabled,
+                    muted = ch.muted,
+                    volume = ch.volume,
+                    gainDb = ch.gainDb,
+                    routeToBroadcast = ch.routeToBroadcast,
+                    routeToMonitor = ch.routeToMonitor,
+                    routeToRecording = ch.routeToRecording
+                )
+            )
+            if (resp.isSuccessful) EngineResult.Success(Unit) else EngineResult.Failure("HTTP ${resp.code()}")
+        }.getOrElse { EngineResult.Failure(it.message ?: "PC audio channel sync error") }
+    }
+
+    suspend fun updatePcMicDsp(cfg: MicDspConfig): EngineResult<Unit> {
+        val api = apiClient.getApi() ?: return EngineResult.Failure("Not connected to a PC Server.")
+        return runCatching {
+            val resp = api.updateBroadcastMicDsp(
+                PcMicDspUpdateDto(
+                    noiseSuppressionEnabled = cfg.noiseSuppressionEnabled,
+                    level = cfg.level.name,
+                    noiseGateThresholdDb = cfg.noiseGateThresholdDb,
+                    highPassCutoffHz = cfg.highPassCutoffHz,
+                    compressorRatio = cfg.compressorRatio,
+                    audioDuckingEnabled = cfg.audioDuckingEnabled
+                )
+            )
+            if (resp.isSuccessful) EngineResult.Success(Unit) else EngineResult.Failure("HTTP ${resp.code()}")
+        }.getOrElse { EngineResult.Failure(it.message ?: "PC DSP sync error") }
+    }
+
+    suspend fun approvePcWirelessCamera(requestId: String): EngineResult<String> {
+        val api = apiClient.getApi() ?: return EngineResult.Failure("Not connected to a PC Server.")
+        return runCatching {
+            val resp = api.approveBroadcastWireless(requestId)
+            if (resp.isSuccessful) EngineResult.Success(resp.body()?.message ?: "Approved")
+            else EngineResult.Failure("PC approve failed (HTTP ${resp.code()}).")
+        }.getOrElse { EngineResult.Failure("PC wireless approve error: ${it.message}") }
+    }
+
+    suspend fun rejectPcWirelessCamera(requestId: String): EngineResult<String> {
+        val api = apiClient.getApi() ?: return EngineResult.Failure("Not connected to a PC Server.")
+        return runCatching {
+            val resp = api.rejectBroadcastWireless(requestId)
+            if (resp.isSuccessful) EngineResult.Success(resp.body()?.message ?: "Rejected")
+            else EngineResult.Failure("PC reject failed (HTTP ${resp.code()}).")
+        }.getOrElse { EngineResult.Failure("PC wireless reject error: ${it.message}") }
     }
 
     private fun emitLog(source: String, level: String, message: String) {

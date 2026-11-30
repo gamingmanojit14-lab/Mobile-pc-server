@@ -1,0 +1,1227 @@
+LOOPCAST — FINAL MASTER DEVELOPMENT & INTEGRATION PROMPT
+
+1. Project Overview
+
+তুমি একটি Professional Android Live Streaming, Broadcasting এবং Multi-Camera Production Application LoopCast-এর Existing Codebase-এ Advanced Features Upgrade ও Integration করার দায়িত্বে থাকবে।
+
+এটি সম্পূর্ণ নতুন অ্যাপ তৈরি করার কাজ নয়। এটি একটি ইতিমধ্যে তৈরি এবং কার্যকরী অ্যাপের উন্নয়ন।
+
+তোমার প্রধান দায়িত্ব:
+
+- Existing Application-এর সমস্ত কার্যকরী Feature সংরক্ষণ করা।
+- নতুন Professional Broadcasting Features যুক্ত করা।
+- সমস্ত Feature-কে একটি Unified, Modular এবং Well-Integrated Architecture-এর মধ্যে নিয়ে আসা।
+- তিনটি Processing Mode-এ নতুন Feature-গুলো কার্যকর করা।
+- প্রতিটি Feature এবং Feature-to-Feature Connection বাস্তবে পরীক্ষা করা।
+- কোনো Feature অসম্পূর্ণ রেখে কাজ শেষ হয়েছে বলে ঘোষণা না করা।
+
+সবচেয়ে গুরুত্বপূর্ণ লক্ষ্য: LoopCast যেন কয়েকটি আলাদা আলাদা Feature-এর সমষ্টি না হয়ে একটি সম্পূর্ণ Professional Broadcasting Ecosystem হয়ে ওঠে।
+
+---
+
+2. CRITICAL RULES — এগুলো অবশ্যই মানতে হবে
+
+Rule 1: Existing Application Protection
+
+বর্তমান অ্যাপের কার্যকরী:
+
+- Source Code
+- Existing Architecture
+- Processing Engine
+- Termux Integration
+- PC Integration
+- Database ও User Data
+- Settings ও Configuration
+- Existing UI
+- Working Features
+- Existing Download/Processing Workflows
+
+কোনো কিছু অকারণে Delete, Replace, Reset বা Rewrite করা যাবে না।
+
+নতুন Feature যুক্ত করার সময় Existing Features-এর সঙ্গে Compatibility বজায় রাখতে হবে।
+
+যদি কোনো Existing Component পরিবর্তন করা প্রয়োজন হয়, তাহলে আগে তার Dependency ও Impact Analysis করতে হবে।
+
+Rule 2: No Demo, No Fake Implementation
+
+কোনো Feature-এর ক্ষেত্রে শুধু UI তৈরি করে সেটিকে Complete বলা যাবে না।
+
+উদাহরণ:
+
+- Camera Preview দেখানোর UI তৈরি করলেই Camera Feature Complete নয়।
+- Audio Meter দেখালেই Audio Mixer Complete নয়।
+- Connect Button তৈরি করলেই Wireless Camera Connection Complete নয়।
+- Noise Suppression Toggle তৈরি করলেই Noise Suppression Complete নয়।
+- PC Server Connected দেখালেই PC Processing Complete নয়।
+
+প্রতিটি Feature-এর Backend, Processing Logic, Permissions, Data Flow, Error Handling এবং বাস্তব কার্যকারিতা থাকতে হবে।
+
+Rule 3: Unified Ecosystem Architecture
+
+সমস্ত Feature একটি Common Architecture-এর মাধ্যমে একে অপরের সঙ্গে যোগাযোগ করবে।
+
+একই ধরনের কাজের জন্য আলাদা আলাদা, অসংযুক্ত System তৈরি করা যাবে না।
+
+উদাহরণ:
+
+- Camera Manager
+- Audio Manager
+- Device Manager
+- Input Source Manager
+- Streaming Engine
+- Scene Manager
+- Connection Manager
+- Processing Manager
+
+এগুলো আলাদা Module হতে পারে, কিন্তু তাদের মধ্যে একটি সুস্পষ্ট Integration System থাকতে হবে।
+
+একটি Module যেন অন্য Module-এর Internal Implementation-এর ওপর অপ্রয়োজনীয়ভাবে নির্ভরশীল না হয়।
+
+Rule 4: Three Processing Modes
+
+LoopCast-এ ঠিক তিনটি Processing Mode থাকবে:
+
+1. Only Mobile Mode
+2. Termux Mode
+3. Only PC Mode
+
+Mode-এর নাম পরিবর্তন করা যাবে না।
+
+বিশেষ করে Termux Mode-কে Tablet Mode বলা যাবে না।
+
+নতুন কোনো চতুর্থ Processing Mode তৈরি করা যাবে না।
+
+এই তিনটি Mode-এর প্রত্যেকটিতে নতুন Feature-গুলো উপলব্ধ থাকতে হবে। তবে Hardware ও Platform Capability অনুযায়ী Processing Implementation আলাদা হতে পারে।
+
+---
+
+3. THREE PROCESSING MODES — ARCHITECTURE
+
+Mode 1: ONLY MOBILE MODE
+
+এই Mode-এ Android Device-ই হবে মূল Processing System।
+
+Android Device-এর মধ্যে:
+
+- Video Capture
+- Camera Processing
+- Multi-Camera Management
+- Video Switching
+- Video Composition
+- Audio Capture
+- Audio Mixing
+- Noise Suppression
+- Audio Processing
+- Video Encoding
+- Audio Encoding
+- Streaming Output
+- Local Recording
+
+ইত্যাদি কাজ সম্পন্ন হবে।
+
+যেখানে প্রয়োজন সেখানে App-managed Runtime ও Android-supported Native Libraries ব্যবহার করতে হবে।
+
+এই Mode-এর জন্য External Termux বাধ্যতামূলক করা যাবে না।
+
+Mode 2: TERMUX MODE
+
+এই Mode-এ বর্তমান Android + Termux Configuration ব্যবহার করতে হবে।
+
+বর্তমানে যে Termux-based Processing System কার্যকর রয়েছে, সেটি অক্ষত রাখতে হবে।
+
+- Existing Termux Installation Workflow
+- Existing Dependencies
+- Existing Processing Commands
+- Existing FFmpeg Integration
+- Existing File Paths
+- Existing Communication System
+- Existing Processing Logic
+
+অকারণে পরিবর্তন করা যাবে না।
+
+নতুন Feature-গুলো Existing Termux Architecture-এর সঙ্গে Compatible করে যুক্ত করতে হবে।
+
+যদি কোনো নতুন Feature-এর জন্য নতুন Dependency প্রয়োজন হয়, তাহলে সেটি সঠিকভাবে Install, Configure, Detect এবং Test করতে হবে।
+
+Existing Termux Workflow যেন নতুন Feature যুক্ত করার কারণে নষ্ট না হয়।
+
+Mode 3: ONLY PC MODE
+
+এই Mode-এর Architecture সম্পূর্ণ আলাদা এবং এটি অত্যন্ত গুরুত্বপূর্ণ।
+
+এই Mode-এ সমস্ত Media Processing PC-তে হবে। Android Device কোনো Media Processing করবে না।
+
+PC হবে মূল Processing Hub।
+
+PC-এর দায়িত্ব
+
+PC-তে সম্পন্ন হবে:
+
+- Video Capture ও Decoding
+- Wireless Camera Processing
+- USB Camera Processing
+- Multi-Camera Management
+- Camera Switching
+- Video Composition
+- Scene Rendering
+- Game Capture
+- Screen Capture
+- Audio Capture
+- USB Microphone Processing
+- Audio Mixing
+- Noise Suppression
+- Audio Encoding
+- Video Encoding
+- Streaming
+- Local Recording
+- সমস্ত Media Processing
+
+Android Mobile-এর দায়িত্ব
+
+Android Device শুধু Remote Control এবং UI Dashboard হিসেবে কাজ করবে।
+
+Mobile থেকে ব্যবহারকারী পারবেন:
+
+- Camera Switch করতে
+- Audio Mute/Unmute করতে
+- Volume ও Gain Control করতে
+- Noise Suppression Control করতে
+- Scene Change করতে
+- Streaming Start/Stop করতে
+- Recording Start/Stop করতে
+- Camera Connection Manage করতে
+- Audio Source Select করতে
+- PC Processing Status দেখতে
+- Network Status দেখতে
+- Preview Monitor দেখতে
+- Audio Level Meter দেখতে
+
+Mobile থেকে পাঠানো Command PC-তে কার্যকর হবে।
+
+PC প্রয়োজনীয় Preview ও Status Mobile-এ পাঠাবে।
+
+Preview প্রদর্শনের জন্য প্রয়োজনীয় Network Transfer ও UI Rendering ছাড়া Mobile-এ কোনো Broadcast Media Production বা Processing করা যাবে না।
+
+PC Mode-এর গুরুত্বপূর্ণ নিয়ম
+
+- Wireless Cameras সরাসরি PC Processing System-এর সঙ্গে Connect হবে।
+- USB Cameras সরাসরি PC-তে Connect হবে।
+- USB Microphones সরাসরি PC-তে Connect হবে।
+- অন্যান্য Supported Input Devices সরাসরি PC-তে Connect হবে।
+- Android Mobile-কে Camera Hub হিসেবে ব্যবহার করা যাবে না।
+- Android Mobile-এ Video Encoding, Audio Mixing বা Broadcast Processing করা যাবে না।
+- Mobile Disconnect হলেও PC-এর Processing ও Streaming চলতে থাকবে।
+- PC বন্ধ হয়ে গেলে PC Mode-এর Processing ও Streaming বন্ধ হবে।
+- PC Hardware Capability অনুযায়ী সর্বোচ্চ Processing Capacity নির্ধারিত হবে।
+
+PC Mode-এ Mobile হলো Controller, PC হলো Processing Engine।
+
+---
+
+4. UNIFIED SYSTEM ARCHITECTURE
+
+সব Feature-কে একটি পরিষ্কার Modular Architecture-এর মধ্যে তৈরি করতে হবে।
+
+প্রস্তাবিত Core Architecture:
+
+A. Core System
+
+- Application Core
+- Processing Mode Manager
+- Capability Detection Manager
+- Unified Event System
+- Configuration Manager
+- Permission Manager
+- Error Handling System
+- Logging System
+
+B. Input Management Layer
+
+- Input Source Manager
+- Camera Manager
+- Audio Input Manager
+- USB Device Manager
+- Wireless Device Manager
+- Screen Capture Manager
+- Game Capture Manager
+
+C. Media Processing Layer
+
+- Video Processing Engine
+- Audio Processing Engine
+- Video Composition Engine
+- Audio Mixer Engine
+- Noise Suppression Engine
+- Encoding Engine
+
+D. Production Layer
+
+- Scene Manager
+- Preview Monitor
+- Program Monitor
+- Camera Switching System
+- Transition System
+- Streaming Manager
+- Recording Manager
+
+E. Connectivity Layer
+
+- Local Camera Server
+- WebRTC Connection Manager
+- WebSocket Signaling Manager
+- PC Remote Connection Manager
+- Device Authentication Manager
+- Reconnection Manager
+
+F. User Interface Layer
+
+- Broadcasting Dashboard
+- Camera Control Panel
+- Audio Mixer Panel
+- Device Manager
+- Scene Control Panel
+- Network Monitor
+- Settings
+
+এই Architecture-কে বাস্তব Codebase-এর সঙ্গে মিলিয়ে প্রয়োজনে উন্নত করতে পারবে।
+
+তবে অপ্রয়োজনীয়ভাবে অতিরিক্ত Layer তৈরি করবে না।
+
+Unified Input Source System
+
+সব ধরনের Input একটি Common Input Source Interface-এর মাধ্যমে System-এ প্রবেশ করবে।
+
+প্রতিটি Input-এর জন্য প্রয়োজনীয় Metadata থাকবে, যেমন:
+
+- Unique Source ID
+- Source Name
+- Source Type
+- Connection Status
+- Video Capability
+- Audio Capability
+- Resolution
+- Frame Rate
+- Audio Format
+- Audio Channel
+- Processing Status
+- Error Status
+
+উদাহরণ:
+
+একটি USB Camera-এর Video এবং Audio দুটোই থাকতে পারে। আবার একটি USB Microphone শুধু Audio Input দিতে পারে।
+
+System যেন এই পার্থক্য বুঝতে পারে।
+
+সব Source-কে একইভাবে জোর করে ব্যবহার করার চেষ্টা করা যাবে না।
+
+---
+
+5. PROFESSIONAL MULTI-CAMERA SYSTEM
+
+LoopCast-এ Professional Multi-Camera Broadcasting System তৈরি করতে হবে।
+
+Camera Support
+
+একাধিক Camera একই সঙ্গে Connect করা যাবে।
+
+Camera সংখ্যা 4 বা 8-এ Fixed করা যাবে না।
+
+System Dynamic Camera Channels Support করবে।
+
+তবে বাস্তব CPU, RAM, GPU, Network Bandwidth এবং Decoder Capacity অনুযায়ী Maximum Supported Camera Count নির্ধারণ করতে হবে।
+
+প্রতিটি Camera Channel-এ থাকবে
+
+- Camera Name
+- Camera Preview
+- Connection Status
+- Resolution
+- Frame Rate
+- Audio Status
+- Select as Main Camera
+- Disconnect
+- Reconnect
+- Error Status
+
+Camera Switching
+
+একাধিক Camera Connect থাকা অবস্থায় ব্যবহারকারী যেকোনো Camera Select করে Main Broadcast Output-এ পাঠাতে পারবেন।
+
+উদাহরণ:
+
+- Camera 1 — Wide View
+- Camera 2 — Close-up View
+- Camera 3 — Side View
+- Camera 4 — Goal View
+
+একটি Camera থেকে অন্য Camera-তে Switch করলে Live Stream-এও সেই পরিবর্তন দেখা যাবে।
+
+Camera Switch করার সময় অপ্রয়োজনীয় Stream Interruption হওয়া যাবে না।
+
+Independent Video and Audio Routing
+
+Video Source এবং Audio Source সম্পূর্ণ আলাদাভাবে Select করা যাবে।
+
+উদাহরণ:
+
+- Video: Camera 1
+- Audio: Camera 2
+
+অথবা:
+
+- Video: USB Camera
+- Audio: USB Microphone
+
+একটি Camera Disconnect হলেও অন্য Camera বা Audio Source অকারণে বন্ধ হওয়া যাবে না।
+
+---
+
+6. WIRELESS MOBILE CAMERA CONNECTION SYSTEM
+
+একটি Wireless Camera Connection System তৈরি করতে হবে।
+
+Main Processing Device-এ Local Camera Server চালু করা যাবে।
+
+Mode অনুযায়ী Server-এর Host আলাদা হবে:
+
+- Only Mobile Mode: Main Android Device
+- Termux Mode: বর্তমান Android + Termux Architecture-এর সঙ্গে সামঞ্জস্যপূর্ণ Host
+- Only PC Mode: PC Processing System
+
+Connection Workflow
+
+1. Main Device থেকে Camera Server Start হবে।
+2. System একটি Unique 6-Digit PIN তৈরি করবে।
+3. Local Network Address দেখাবে।
+4. প্রয়োজন হলে QR Code দেখাবে।
+5. Secondary Mobile একই Wi-Fi Network-এ Connect হবে।
+6. Secondary Mobile Chrome Browser থেকে দেওয়া Address Open করবে।
+7. Browser-এ Camera Join Page দেখাবে।
+
+Secondary Camera Join Page
+
+এখানে থাকবে:
+
+- 6-Digit PIN Input
+- Device Name
+- Front/Rear Camera Selection
+- Supported Resolution Selection
+- Microphone Selection
+- Microphone Enable/Disable
+- Join Request Button
+- Connection Status
+- Disconnect Button
+
+Approval System
+
+PIN সঠিক হলেই সরাসরি Camera Connect করা যাবে না।
+
+প্রতিটি নতুন Device-এর জন্য Main Device-এর অনুমতি বাধ্যতামূলক।
+
+Main Device-এ Notification বা Approval Interface দেখাবে:
+
+- Requesting Device Name
+- Device Type
+- Request Time
+- Accept
+- Reject
+
+Accept করলে Authenticated Session তৈরি হবে।
+
+Reject করলে Connection বাতিল হবে।
+
+Technology
+
+প্রয়োজন অনুযায়ী:
+
+- WebRTC: Real-time Audio/Video Transport
+- WebSocket: Signaling
+- Secure Session Token
+- Device Authentication
+- Connection Monitoring
+
+Browser Camera ও Microphone API-এর Secure Context Requirement মেনে বাস্তব Local HTTPS বা অন্য উপযুক্ত Secure-Origin Solution তৈরি করতে হবে।
+
+শুধু সাধারণ HTTP LAN Address দিয়ে সব Browser-এ Camera Permission পাওয়া যাবে—এমন ধরে নেওয়া যাবে না।
+
+---
+
+7. PROFESSIONAL AUDIO MIXER
+
+একটি Professional Audio Mixer তৈরি করতে হবে।
+
+Supported Audio Sources
+
+- Main Video Audio
+- Game/System Audio
+- Wireless Camera Audio
+- Built-in Microphone
+- USB Microphone
+- Bluetooth Microphone
+- External Audio Input
+- Supported USB Camera Audio
+
+প্রতিটি Audio Source আলাদা Channel হিসেবে Manage করতে হবে।
+
+প্রতিটি Audio Channel-এর Controls
+
+- Mute/Unmute
+- Volume
+- Input Gain
+- Source Selection
+- Audio Routing
+- Peak Level Meter
+- Live Level Meter
+- dBFS Display
+- Clipping Warning
+
+Professional Audio Meter
+
+Mixer-এ চলমান Vertical বা Horizontal Audio Level Indicator থাকবে।
+
+Meter-এর Visual State:
+
+- Green: Normal Level
+- Yellow: High Level
+- Red: Clipping/Danger Level
+
+Peak Level এবং বর্তমান Audio Level আলাদাভাবে দেখাতে হবে।
+
+Audio Meter অবশ্যই Real Input Signal থেকে Update হবে। Fake Animation ব্যবহার করা যাবে না।
+
+Audio Routing
+
+প্রতিটি Channel কোন Output-এ যাবে তা নির্বাচন করা যাবে।
+
+উদাহরণ:
+
+- Broadcast Output
+- Local Monitoring Output
+- Recording Output
+
+Broadcast Audio এবং Local Monitoring Audio আলাদাভাবে Control করতে হবে।
+
+---
+
+8. HEADPHONE AUDIO MONITORING
+
+Live Broadcasting-এর সময় Local Audio Monitoring শুধু Headphone-এর মাধ্যমে করা যাবে।
+
+Supported Headphones:
+
+- 3.5mm AUX
+- USB-C Wired Headphones
+- Bluetooth Headphones
+
+Behaviour
+
+- Headphone Connected না থাকলে Local Monitoring Audio বন্ধ থাকবে।
+- Headphone Connected হলে ব্যবহারকারী Monitoring Enable করতে পারবেন।
+- Headphone Disconnect হলে Local Monitoring বন্ধ হবে।
+- Android Speaker-এ Live Monitoring Audio Play করা যাবে না।
+- Bluetooth Headphone-এর Latency ও Audio Routing যথাযথভাবে Handle করতে হবে।
+
+Critical Difference
+
+Local Monitoring Audio এবং Broadcast Audio দুটি সম্পূর্ণ আলাদা System।
+
+Headphone না থাকলেও বা Local Monitoring বন্ধ থাকলেও Viewers-এর কাছে Broadcast Audio পাঠানো চলতে থাকবে।
+
+Headphone Disconnect হওয়ার কারণে Live Stream-এর Audio বন্ধ করা যাবে না।
+
+---
+
+9. MICROPHONE NOISE SUPPRESSION
+
+Streamer-এর Microphone থেকে Background Noise কমানোর ব্যবস্থা করতে হবে।
+
+যেমন:
+
+- Fan Noise
+- AC Noise
+- Wind Noise
+- Traffic Noise
+- Keyboard Noise
+- Environmental Noise
+
+Audio Processing Features
+
+- Noise Suppression
+- Noise Gate
+- Echo Cancellation
+- Voice Enhancement
+- Compressor
+- Limiter
+- Optional Automatic Gain Control
+
+প্রতিটি Feature বাস্তব Audio Processing-এর মাধ্যমে কাজ করবে।
+
+Important Routing Rule
+
+Noise Suppression শুধু Selected Microphone Input-এ Apply হবে।
+
+Game Audio, Video Audio বা অন্য Audio Source-এ ভুল করে Microphone Noise Suppression Apply করা যাবে না।
+
+ব্যবহারকারী Noise Suppression On/Off এবং Supported Processing Level Control করতে পারবেন।
+
+---
+
+10. GAMING LIVE STREAMING MODE
+
+LoopCast-এ Gaming Live Streaming Input System যুক্ত করতে হবে।
+
+Screen Capture
+
+Android-এ Android MediaProjection ব্যবহার করে Screen Capture করতে হবে।
+
+System Capture Permission ব্যবহারকারীর কাছ থেকে নিতে হবে।
+
+Game/System Audio Capture Android Version, App Policy এবং Audio Playback Capture Support অনুযায়ী কাজ করবে।
+
+যেসব App Audio Capture Block করে, সেগুলোর ক্ষেত্রে সঠিক Error বা Unsupported Status দেখাতে হবে।
+
+Gaming Features
+
+- Game Screen Capture
+- Game Audio Capture
+- External Face Camera
+- USB Camera
+- Wireless Camera
+- Facecam Overlay
+- Camera Position Control
+- Camera Size Control
+- Custom Border
+- Separate Game Audio Control
+- Separate Microphone Control
+
+ব্যবহারকারী Game Audio এবং Microphone Audio স্বাধীনভাবে Mute/Unmute করতে পারবেন।
+
+PC Mode-এ Screen/Game Capture অবশ্যই PC-তে হবে।
+
+Mobile Mode ও Termux Mode-এ Android Platform-এর Capability অনুযায়ী কাজ করবে।
+
+---
+
+11. USB EXTERNAL CAMERA SUPPORT
+
+USB-C OTG বা উপযুক্ত Adapter-এর মাধ্যমে Supported UVC USB Camera Connect করা যাবে।
+
+Required Functions
+
+- USB Device Detection
+- USB Permission Request
+- Camera Compatibility Detection
+- Camera Initialization
+- Live Preview
+- Resolution Detection
+- Frame Rate Detection
+- Camera Channel Creation
+- Main Camera Selection
+- Disconnect/Reconnect Handling
+
+সব USB Webcam Support করবে এমন দাবি করা যাবে না।
+
+যে Device Supported নয়, তার জন্য স্পষ্ট Compatibility Message দিতে হবে।
+
+USB Camera এবং USB Microphone একই সঙ্গে ব্যবহার করা সম্ভব কি না, তা Device ও USB Hardware Capability অনুযায়ী যাচাই করতে হবে।
+
+Only PC Mode-এ USB Camera সরাসরি PC-তে Connect হবে।
+
+---
+
+12. USB MICROPHONE SUPPORT
+
+Supported USB Microphone Detect ও Connect করতে হবে।
+
+Features
+
+- USB Audio Device Detection
+- Permission Handling
+- Audio Input Selection
+- Live Audio Meter
+- Volume
+- Gain
+- Mute/Unmute
+- Noise Suppression
+- Echo Cancellation
+- Audio Routing
+
+USB Microphone-কে একটি Independent Audio Channel হিসেবে Manage করতে হবে।
+
+USB Camera এবং USB Microphone-এর Input Routing একে অপরের থেকে স্বাধীন হতে হবে।
+
+Only PC Mode-এ USB Microphone সরাসরি PC-তে Connect হবে এবং PC-তেই Processing হবে।
+
+---
+
+13. PROFESSIONAL BROADCASTING DASHBOARD
+
+একটি Unified Dashboard তৈরি করতে হবে।
+
+Dashboard-এর মধ্যে থাকবে:
+
+Program Monitor
+
+বর্তমানে Viewers যে Video দেখছেন সেটি এখানে দেখাবে।
+
+Preview Monitor
+
+পরবর্তী Camera বা Scene Preview করা যাবে।
+
+Camera Channels
+
+সব Connected Camera-এর Preview, Status এবং Control।
+
+Audio Mixer
+
+সব Audio Channel-এর Volume, Gain, Mute এবং Routing।
+
+VU Meter
+
+Real-time dBFS Audio Meter।
+
+Microphone Control
+
+Noise Suppression এবং অন্যান্য Audio Processing Control।
+
+Device Manager
+
+USB এবং Wireless Device Management।
+
+Connection Manager
+
+PIN, Join Request এবং Approval System।
+
+Gaming Input
+
+Game Screen, Game Audio এবং Facecam Control।
+
+Headphone Monitor
+
+Local Monitoring Enable/Disable ও Device Status।
+
+Network Monitor
+
+- Network Connection
+- Streaming Bitrate
+- Latency
+- Dropped Frames
+- Connection Quality
+
+Processing Monitor
+
+- CPU Usage
+- RAM Usage
+- GPU Usage যেখানে উপলব্ধ
+- Encoding Status
+- Active Camera Count
+- Active Audio Channels
+
+Mode অনুযায়ী Dashboard-এর Processing Status সঠিকভাবে দেখাতে হবে।
+
+---
+
+14. OPTIONAL PROFESSIONAL ENHANCEMENTS
+
+Core Features সম্পূর্ণভাবে কার্যকর করার পরে নিচের Feature-গুলো যুক্ত করা যেতে পারে:
+
+- Multiple Scene Management
+- Picture-in-Picture
+- Cut Transition
+- Fade Transition
+- Dissolve Transition
+- Audio Ducking
+- Local Recording
+- Automatic Reconnection
+- Camera Focus/Zoom/Exposure Control যেখানে Supported
+- Custom Output Resolution
+- Stream Health Monitoring
+
+এগুলোও একই Unified Architecture-এর মধ্যে যুক্ত করতে হবে।
+
+কোনো Optional Feature যুক্ত করলে তার Dependency এবং Integration Test করতে হবে।
+
+---
+
+15. FEATURE INTEGRATION — THE MOST IMPORTANT REQUIREMENT
+
+এই Project-এর সবচেয়ে গুরুত্বপূর্ণ অংশ হলো Feature Integration।
+
+একটি Feature যেন অন্য Feature থেকে বিচ্ছিন্নভাবে কাজ না করে।
+
+প্রতিটি Feature-এর মধ্যে পরিষ্কার Data Flow এবং Communication System থাকতে হবে।
+
+Example 1: Camera + Audio Mixer
+
+একটি Wireless Camera Connect হলে:
+
+1. Camera Manager Device Detect করবে।
+2. Input Source Manager নতুন Source Register করবে।
+3. Camera Channel তৈরি হবে।
+4. Video Processing Engine Video গ্রহণ করবে।
+5. Camera Audio থাকলে Audio Input Manager সেটি Register করবে।
+6. Audio Mixer-এ নতুন Channel দেখা যাবে।
+7. ব্যবহারকারী Video ও Audio আলাদাভাবে Route করতে পারবেন।
+8. Program Monitor ও Broadcast Output-এ নির্বাচিত Source কাজ করবে।
+
+Example 2: Gaming + Facecam + Audio Mixer
+
+1. Game Screen Capture হবে।
+2. Game Audio আলাদা Channel হবে।
+3. Facecam আলাদা Camera Channel হবে।
+4. Microphone আলাদা Audio Channel হবে।
+5. Video Composition Engine Game ও Facecam Combine করবে।
+6. Audio Mixer Game Audio ও Microphone Mix করবে।
+7. Streaming Engine Combined Output পাঠাবে।
+
+Example 3: Camera Switching + Program Monitor
+
+1. একাধিক Camera Connect থাকবে।
+2. Preview Monitor-এ Next Camera দেখা যাবে।
+3. ব্যবহারকারী Camera Select করবেন।
+4. Program Monitor Update হবে।
+5. Streaming Output-এ Selected Camera যাবে।
+6. Audio Routing নির্ধারিত নিয়ম অনুযায়ী বজায় থাকবে।
+
+Example 4: Headphone Monitoring + Broadcast
+
+1. Microphone থেকে Audio আসবে।
+2. Audio Processing Engine প্রয়োজনীয় Processing করবে।
+3. Broadcast Mixer Viewers-এর জন্য Audio তৈরি করবে।
+4. Local Monitoring System Headphone-এ Audio পাঠাবে।
+5. Headphone Disconnect হলে শুধু Local Monitoring বন্ধ হবে।
+6. Broadcast Audio চলতে থাকবে।
+
+Integration Architecture Rules
+
+- Shared Source Registry ব্যবহার করতে হবে।
+- Unique Source ID থাকতে হবে।
+- Unified Event System থাকতে হবে।
+- Feature State Management পরিষ্কার হতে হবে।
+- Module-এর মধ্যে Defined Interface থাকতে হবে।
+- Data Ownership নির্দিষ্ট থাকতে হবে।
+- Resource Management কেন্দ্রীয়ভাবে পরিচালিত হতে হবে।
+- Connection Lifecycle সঠিকভাবে Manage করতে হবে।
+- কোনো Feature যেন অন্য Feature-এর Internal Code সরাসরি পরিবর্তন করতে বাধ্য না হয়।
+
+একটি Feature Update করলে অন্য Feature যেন অকারণে Break না হয়।
+
+---
+
+16. RESOURCE MANAGEMENT AND PERFORMANCE
+
+একই সময়ে একাধিক Camera, Audio Channel, Screen Capture এবং Encoding চালালে প্রচুর Resource প্রয়োজন হতে পারে।
+
+তাই তৈরি করতে হবে:
+
+- CPU Load Monitoring
+- RAM Monitoring
+- GPU Monitoring যেখানে উপলব্ধ
+- Network Bandwidth Monitoring
+- Frame Queue Management
+- Audio Buffer Management
+- Video Buffer Management
+- Resource Cleanup
+- Camera Lifecycle Management
+- Background Task Management
+
+প্রয়োজন অনুযায়ী Resolution, Frame Rate এবং Processing Quality Adjust করার ব্যবস্থা রাখতে হবে।
+
+একটি Camera Disconnect হলে তার Resource Release করতে হবে।
+
+কোনো Device বারবার Connect/Disconnect হলে Memory Leak বা Resource Leak হওয়া চলবে না।
+
+প্রতিটি Processing Mode-এর জন্য আলাদা Capability Profile তৈরি করতে হবে।
+
+---
+
+17. PERMISSION AND SECURITY MANAGEMENT
+
+সব Permission সঠিকভাবে Handle করতে হবে।
+
+যেমন:
+
+- Camera Permission
+- Microphone Permission
+- Screen Capture Permission
+- USB Permission
+- Network Permission
+- Bluetooth Permission যেখানে প্রয়োজন
+
+কোনো Permission না থাকলে Feature-এর প্রকৃত Status দেখাতে হবে।
+
+Wireless Connection System-এ:
+
+- PIN Authentication
+- Session Token
+- Device Approval
+- Secure Communication
+- Unauthorized Access Prevention
+
+থাকতে হবে।
+
+কোনো Device অনুমতি ছাড়া Camera বা Microphone Stream পাঠাতে পারবে না।
+
+---
+
+18. DEVELOPMENT WORKFLOW — STEP BY STEP
+
+কাজ একসঙ্গে সব Feature তৈরি করে শুরু করবে না।
+
+প্রথমে Existing Project বিশ্লেষণ করবে।
+
+তারপর ধাপে ধাপে Implementation করবে।
+
+Phase 1: Existing Project Audit
+
+- সম্পূর্ণ Codebase বিশ্লেষণ করো।
+- Existing Architecture বোঝো।
+- তিনটি Processing Mode পরীক্ষা করো।
+- Existing Features-এর Dependency Map তৈরি করো।
+- Existing Working Workflow পরীক্ষা করো।
+- কোথায় নতুন Module যুক্ত করা উচিত তা নির্ধারণ করো।
+
+এই পর্যায়ে Existing Code পরিবর্তন করবে না।
+
+Phase 2: Architecture Design
+
+- Unified Architecture তৈরি করো।
+- Module Dependency নির্ধারণ করো।
+- Data Flow Design করো।
+- Shared Interfaces তৈরি করো।
+- Event System Design করো।
+- Processing Mode Compatibility নির্ধারণ করো।
+
+Architecture তৈরি করার সময় ভবিষ্যতে আরও Feature যুক্ত করার সুবিধা রাখতে হবে।
+
+Phase 3: Core Infrastructure
+
+প্রথমে তৈরি ও পরীক্ষা করো:
+
+- Input Source Manager
+- Device Manager
+- Processing Manager
+- Unified Event System
+- Configuration Manager
+- Connection Manager
+- Logging System
+
+Phase 4: Camera System
+
+- Multi-Camera Architecture
+- Wireless Camera Connection
+- USB Camera
+- Camera Switching
+- Preview Monitor
+- Program Monitor
+
+প্রতিটি Feature আলাদাভাবে এবং একসঙ্গে পরীক্ষা করো।
+
+Phase 5: Audio System
+
+- Audio Input Manager
+- Audio Mixer
+- Live Audio Meter
+- Gain/Volume Control
+- Audio Routing
+- Headphone Monitoring
+- Noise Suppression
+
+সব Audio Feature একসঙ্গে কাজ করছে কি না পরীক্ষা করো।
+
+Phase 6: Gaming System
+
+- Screen Capture
+- Game Audio
+- Facecam
+- USB Camera
+- Wireless Camera
+- Audio Separation
+- Video Composition
+
+Phase 7: Broadcasting Integration
+
+সব Camera, Audio, Gaming এবং Processing Module Streaming Engine-এর সঙ্গে Integrate করো।
+
+Phase 8: Dashboard Integration
+
+সব Feature-এর UI একটি Unified Dashboard-এর সঙ্গে Connect করো।
+
+প্রতিটি Button, Slider, Toggle এবং Control বাস্তব Backend Function-এর সঙ্গে Connected থাকতে হবে।
+
+Phase 9: Three-Mode Integration
+
+প্রতিটি নতুন Feature তিনটি Mode-এ পরীক্ষা করো:
+
+1. Only Mobile Mode
+2. Termux Mode
+3. Only PC Mode
+
+Only PC Mode-এ Mobile-এর ওপর কোনো Media Processing দায়িত্ব চলে আসছে কি না বিশেষভাবে যাচাই করো।
+
+Phase 10: Full System Testing
+
+সব Feature একসঙ্গে চালিয়ে সম্পূর্ণ System পরীক্ষা করো।
+
+---
+
+19. MANDATORY TESTING PROTOCOL
+
+Testing ছাড়া কোনো Feature Complete ঘোষণা করা যাবে না।
+
+প্রতিটি Feature-এর জন্য নিচের Testing বাধ্যতামূলক।
+
+A. Unit Testing
+
+প্রতিটি Module-এর Internal Logic পরীক্ষা করো।
+
+B. Integration Testing
+
+একটি Module অন্য Module-এর সঙ্গে সঠিকভাবে কাজ করছে কি না পরীক্ষা করো।
+
+C. End-to-End Testing
+
+User Interface থেকে শুরু করে বাস্তব Processing ও Final Output পর্যন্ত পরীক্ষা করো।
+
+D. Regression Testing
+
+নতুন Feature যুক্ত করার কারণে Existing Feature নষ্ট হয়েছে কি না পরীক্ষা করো।
+
+E. Mode Testing
+
+তিনটি Processing Mode আলাদাভাবে পরীক্ষা করো।
+
+F. Permission Testing
+
+Permission Granted, Denied এবং Revoked—সব পরিস্থিতি পরীক্ষা করো।
+
+G. Failure Testing
+
+নিচের পরিস্থিতিগুলো পরীক্ষা করো:
+
+- Camera Disconnect
+- Microphone Disconnect
+- USB Device Removal
+- Wi-Fi Disconnect
+- Bluetooth Disconnect
+- PC Disconnect
+- PC Shutdown
+- Termux Process Stop
+- App Background
+- App Restart
+- Processing Engine Crash
+- Network Interruption
+- Insufficient Resources
+
+H. Performance Testing
+
+- CPU
+- RAM
+- Network
+- Encoding
+- Dropped Frames
+- Audio Latency
+- Video Latency
+- Long-duration Streaming
+
+I. Long-duration Stability Testing
+
+দীর্ঘ সময় ধরে Streaming ও Recording চালিয়ে পরীক্ষা করো।
+
+Memory Leak, Crash, Audio Drift, Video Freeze এবং Resource Exhaustion হচ্ছে কি না যাচাই করো।
+
+---
+
+20. REQUIRED TEST MATRIX
+
+প্রতিটি Processing Mode-এর জন্য একটি Test Matrix তৈরি করো।
+
+Feature| Only Mobile| Termux| Only PC
+Multi-Camera| Test| Test| Test
+Wireless Camera| Test| Test| Test
+USB Camera| Test| Test| Test
+USB Microphone| Test| Test| Test
+Audio Mixer| Test| Test| Test
+Noise Suppression| Test| Test| Test
+Headphone Monitoring| Test| Test| Test
+Gaming Capture| Test| Test| Test
+Camera Switching| Test| Test| Test
+Program/Preview Monitor| Test| Test| Test
+Streaming| Test| Test| Test
+Local Recording| Test| Test| Test
+
+প্রতিটি Cell-এ বাস্তব Test Result লিখতে হবে:
+
+- PASS
+- FAIL
+- BLOCKED
+- NOT SUPPORTED
+
+কোনো Feature পরীক্ষা না করে PASS লেখা যাবে না।
+
+যদি কোনো Feature Hardware বা Platform Limitation-এর কারণে সম্ভব না হয়, তাহলে তার কারণ, সংশ্লিষ্ট Device Capability এবং বিকল্প ব্যবস্থা লিখতে হবে।
+
+---
+
+21. AUTOMATED TESTING AND BUILD VALIDATION
+
+সম্ভব হলে Automated Tests তৈরি করতে হবে।
+
+যেমন:
+
+- Unit Tests
+- Integration Tests
+- API Tests
+- UI Tests
+- Mode Switching Tests
+- Connection Tests
+- Build Tests
+
+প্রতিটি গুরুত্বপূর্ণ পরিবর্তনের পরে:
+
+1. Code Compile করো।
+2. Static Analysis চালাও।
+3. Unit Tests চালাও।
+4. Integration Tests চালাও।
+5. Regression Tests চালাও।
+6. APK Build করো।
+7. বাস্তব Android Device-এ Install করে পরীক্ষা করো।
+
+PC Processing Component-এর ক্ষেত্রে PC Environment-এ আলাদাভাবে Build ও Runtime Test করতে হবে।
+
+Browser Camera Connection-এর ক্ষেত্রে বাস্তব Browser Permission ও HTTPS Environment পরীক্ষা করতে হবে।
+
+শুধু Compilation Successful হলেই কাজ Complete নয়।
+
+---
+
+22. BUG FIXING RULE
+
+কোনো Test Fail করলে:
+
+1. Error Log সংগ্রহ করো।
+2. Root Cause Analysis করো।
+3. সংশ্লিষ্ট Module-এর সমস্যা শনাক্ত করো।
+4. Fix Implement করো।
+5. সংশ্লিষ্ট Test পুনরায় চালাও।
+6. Integration Test চালাও।
+7. Regression Test চালাও।
+
+একটি Bug Fix করার সময় অন্য Feature ভেঙে যাচ্ছে কি না পরীক্ষা করতে হবে।
+
+একই Error বারবার ঢেকে রাখার জন্য Temporary Workaround ব্যবহার করা যাবে না, যদি মূল সমস্যাটি সমাধান করা সম্ভব হয়।
+
+---
+
+23. FINAL QUALITY REQUIREMENTS
+
+Final Release দেওয়ার আগে নিশ্চিত করতে হবে:
+
+- কোনো Fake Feature নেই।
+- কোনো Dead Button নেই।
+- কোনো Unconnected Toggle নেই।
+- কোনো Broken Navigation নেই।
+- কোনো Unhandled Critical Error নেই।
+- কোনো Unnecessary Duplicate Module নেই।
+- কোনো Unmanaged Background Process নেই।
+- কোনো Resource Leak নেই।
+- কোনো Critical Permission Issue নেই।
+- কোনো Existing Feature Regression নেই।
+- তিনটি Processing Mode সঠিকভাবে কাজ করছে।
+- সব Feature একে অপরের সঙ্গে সঠিকভাবে Integrated।
+- Dashboard থেকে সব প্রয়োজনীয় Control কাজ করছে।
+- Streaming ও Recording বাস্তবে কাজ করছে।
+- Error Handling ও Recovery কার্যকর।
+
+---
+
+24. FINAL DELIVERY REPORT
+
+কাজ শেষ হলে একটি Detailed Development & Testing Report দিতে হবে।
+
+Report-এ থাকবে:
+
+1. Architecture Report
+
+- কী Architecture তৈরি হয়েছে।
+- কোন কোন Module তৈরি হয়েছে।
+- Module-গুলোর মধ্যে Connection কীভাবে কাজ করছে।
+
+2. Feature Implementation Report
+
+প্রতিটি Feature-এর Implementation Status।
+
+3. Three-Mode Compatibility Report
+
+Only Mobile, Termux এবং Only PC Mode-এর আলাদা ফলাফল।
+
+4. Integration Report
+
+কোন Feature কোন Feature-এর সঙ্গে কীভাবে Connected।
+
+5. Testing Report
+
+- Unit Test Results
+- Integration Test Results
+- End-to-End Test Results
+- Regression Test Results
+- Performance Test Results
+- Device Test Results
+
+6. Build Report
+
+- Build Status
+- APK Location
+- PC Component Build Status
+- Installation Status
+
+7. Known Limitations
+
+যে Feature কোনো নির্দিষ্ট Device বা Android Version-এ Support করে না, তার কারণ লিখতে হবে।
+
+8. Remaining Issues
+
+যে সমস্যা এখনও সমাধান হয়নি, সেটি পরিষ্কারভাবে উল্লেখ করতে হবে।
+
+কোনো কাজ অসম্পূর্ণ থাকলে সেটিকে Complete বলা যাবে না।
+
+---
+
+25. FINAL EXECUTION INSTRUCTION
+
+এখন Existing LoopCast Project-এর Codebase বিশ্লেষণ করে কাজ শুরু করো।
+
+প্রথমে বুঝে নাও বর্তমান অ্যাপ কীভাবে কাজ করছে। তারপর Architecture Plan তৈরি করো এবং ধাপে ধাপে Implementation শুরু করো।
+
+কাজ করার সময় নিচের Priority বজায় রাখবে:
+
+1. Existing Features Protection
+2. Unified Architecture
+3. Shared Module Integration
+4. Three Processing Modes Compatibility
+5. Real Feature Implementation
+6. Feature-to-Feature Integration
+7. Step-by-Step Testing
+8. Regression Testing
+9. Performance Optimization
+10. Final Release Validation
+
+বিশেষ নির্দেশ:
+
+আমার লক্ষ্য শুধু অনেকগুলো Feature যুক্ত করা নয়। আমার লক্ষ্য হলো একটি Professional, Stable, Scalable এবং Well-Integrated Broadcasting Ecosystem তৈরি করা।
+
+যেখানে Camera, Audio Mixer, Microphone, Noise Suppression, Gaming Capture, USB Devices, Wireless Cameras, Monitoring, Streaming এবং Recording—সবকিছু একটি System-এর অংশ হিসেবে কাজ করবে।
+
+প্রতিটি Feature যেন অন্য Feature-এর সঙ্গে স্বাভাবিকভাবে কাজ করতে পারে। ভবিষ্যতে নতুন Feature যোগ করতে গেলে যেন পুরো Architecture আবার পরিবর্তন করতে না হয়।
+
+প্রথমে Architecture ঠিক করো, তারপর Implementation করো, তারপর প্রতিটি ধাপ পরীক্ষা করো।
+
+সবশেষে মনে রাখবে:
+
+শুধু Code লেখা বা APK Build করা এই Project-এর Completion Criteria নয়।
+
+যতক্ষণ না প্রতিটি Feature বাস্তবে কাজ করছে, অন্য Feature-এর সঙ্গে সঠিকভাবে Integrated হচ্ছে, তিনটি Processing Mode-এ যাচাই করা হচ্ছে এবং Regression Testing সফল হচ্ছে—ততক্ষণ Project Complete বলে ঘোষণা করা যাবে না।
+
+কোনো Feature-এর ক্ষেত্রে Demo, Placeholder, Fake Data বা শুধু UI Implementation গ্রহণযোগ্য নয়।
+
+আমার Existing LoopCast-কে নষ্ট না করে সেটিকে একটি সম্পূর্ণ Professional Live Broadcasting Ecosystem-এ Upgrade করো।
