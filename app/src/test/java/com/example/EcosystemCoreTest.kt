@@ -532,4 +532,44 @@ class EcosystemCoreTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `yuv420888 to nv21 strips rowStride padding and interleaves semi-planar VU chroma cleanly`() {
+        // 4x2 image where hardware sensor pads Y rowStride to 8 bytes (4 padding bytes per row)
+        // and uses semi-planar UV pixelStride=2 with uvRowStride=8
+        val width = 4
+        val height = 2
+        val yBytes = byteArrayOf(
+            10, 11, 12, 13, 99, 99, 99, 99,
+            20, 21, 22, 23, 88, 88, 88, 88
+        )
+        // Semi-planar interleaved UV planes (pixelStride = 2)
+        val uBytes = byteArrayOf(50, 0, 51, 0, 99, 99, 99, 99)
+        val vBytes = byteArrayOf(70, 0, 71, 0, 99, 99, 99, 99)
+
+        val nv21 = com.example.ecosystem.AndroidCameraManager.packYuv420888ToNv21(
+            width = width,
+            height = height,
+            yBytes = yBytes,
+            yRowStride = 8,
+            yPixelStride = 1,
+            uBytes = uBytes,
+            uRowStride = 8,
+            uPixelStride = 2,
+            vBytes = vBytes,
+            vRowStride = 8,
+            vPixelStride = 2
+        )
+
+        // Expected NV21: 8 tight Y bytes (no 99/88 padding) + 4 interleaved VU bytes (70,50,71,51)
+        val expected = byteArrayOf(
+            10, 11, 12, 13,
+            20, 21, 22, 23,
+            70, 50, 71, 51
+        )
+        assertEquals(expected.size, nv21.size)
+        for (i in expected.indices) {
+            assertEquals("Mismatch at NV21 byte $i", expected[i], nv21[i])
+        }
+    }
 }

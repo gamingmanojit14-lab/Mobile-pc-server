@@ -64,9 +64,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.camera.view.PreviewView
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.StreamProfileEntity
 import com.example.ecosystem.FacecamPosition
+import com.example.ecosystem.InputSourceType
 import com.example.ecosystem.NoiseSuppressionLevel
 import com.example.ecosystem.SceneLayoutType
 import com.example.ecosystem.SceneTransitionMode
@@ -135,10 +139,18 @@ fun LiveControlRoomPanel(
     val programBmp by ecosystem.latestProgramBitmap.collectAsStateWithLifecycle()
     val micDsp by ecosystem.micDspConfig.collectAsStateWithLifecycle()
     val headphoneStatus by ecosystem.headphoneStatus.collectAsStateWithLifecycle()
+    val camPermGranted by ecosystem.cameraPermissionGranted.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val isCameraLive = sourceKind == BroadcastSourceKind.CAMERA_STUDIO || composerMetrics.isLiveBroadcasting
     val isLiveNow = telemetry.isLive || composerMetrics.isLiveBroadcasting
     val activeScene = scenes.firstOrNull { it.sceneId == activeSceneId } ?: scenes.first()
+    val programChannel = channels.firstOrNull { it.channelId == programId }
+    val programIsInternal = isCameraLive &&
+        settings.operatingMode != OperatingMode.MOBILE_PLUS_PC &&
+        programChannel != null &&
+        (programChannel.sourceType == InputSourceType.INTERNAL_CAMERA ||
+            programChannel.channelId.startsWith("cam_usb_hal_"))
 
     var activeDeck by rememberSaveable { mutableStateOf("video") }
     var showEndDialog by remember { mutableStateOf(false) }
@@ -207,14 +219,29 @@ fun LiveControlRoomPanel(
                     .background(Color(0xFF070A10)),
                 contentAlignment = Alignment.Center
             ) {
-                if (liveFrameBitmap != null) {
+                if (programIsInternal && camPermGranted) {
+                    val boundId = programChannel!!.channelId
+                    AndroidView(
+                        factory = { ctx ->
+                            PreviewView(ctx).apply {
+                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                scaleType = PreviewView.ScaleType.FILL_CENTER
+                            }
+                        },
+                        update = { pv ->
+                            ecosystem.bindLocalCameraPreview(lifecycleOwner, pv, boundId)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (liveFrameBitmap != null && (!programIsInternal || composerMetrics.isLiveBroadcasting)) {
                     Image(
                         bitmap = liveFrameBitmap.asImageBitmap(),
                         contentDescription = "Live broadcast preview",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                } else {
+                } else if (!programIsInternal || !camPermGranted) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)

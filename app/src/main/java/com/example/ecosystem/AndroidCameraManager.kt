@@ -67,6 +67,7 @@ class AndroidCameraManager(
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private var activeCameraProvider: ProcessCameraProvider? = null
     private var activeBoundChannelId: String? = null
+    private var activeBoundPreviewView: PreviewView? = null
 
     fun hasCameraPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -241,17 +242,24 @@ class AndroidCameraManager(
             refreshPermission()
             return
         }
+        // Avoid tearing down and restarting CameraX on every Compose recomposition for the same lens
+        if (activeBoundChannelId == channelId && activeBoundPreviewView === previewView && activeCameraProvider != null) {
+            return
+        }
         val camId = when {
             channelId.startsWith("cam_internal_") -> channelId.removePrefix("cam_internal_")
             channelId.startsWith("cam_usb_hal_") -> channelId.removePrefix("cam_usb_hal_")
             else -> return
         }
+        val shouldMirror = _channels.value.firstOrNull { it.channelId == channelId }?.isMirror == true
+
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
             runCatching {
                 val provider = providerFuture.get()
                 activeCameraProvider = provider
                 activeBoundChannelId = channelId
+                activeBoundPreviewView = previewView
                 provider.unbindAll()
 
                 val selector = CameraSelector.Builder()
@@ -265,13 +273,19 @@ class AndroidCameraManager(
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
+                // Use native RGBA_8888 output so device-specific YUV rowStride/pixelStride padding
+                // never produces green vertical stripe corruption on real Android hardware.
                 val analysis = ImageAnalysis.Builder()
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .also { imgAnalysis ->
                         imgAnalysis.setAnalyzer(analysisExecutor) { proxy ->
-                            val bmp = imageProxyToBitmap(proxy)
-                            proxy.close()
+                            val bmp = try {
+                                imageProxyToBitmap(proxy, mirrorHorizontal = shouldMirror)
+                            } finally {
+                                proxy.close()
+                            }
                             if (bmp != null) {
                                 ingestExternalFrame(channelId, bmp)
                             }
@@ -287,6 +301,8 @@ class AndroidCameraManager(
                     }
                 }
             }.onFailure { err ->
+                activeBoundChannelId = null
+                activeBoundPreviewView = null
                 _channels.update { list ->
                     list.map {
                         if (it.channelId == channelId) {
@@ -302,6 +318,7 @@ class AndroidCameraManager(
     fun releaseCameraX() {
         runCatching { activeCameraProvider?.unbindAll() }
         activeBoundChannelId = null
+        activeBoundPreviewView = null
     }
 
     fun shutdown() {
@@ -366,29 +383,139 @@ class AndroidCameraManager(
         _latestPreviewBitmap.value = _previewChannelId.value?.let { channelFrames[it] }
     }
 
-    private fun imageProxyToBitmap(image: ImageProxy): Bitmap? {
+    private fun imageProxyToBitmap(image: ImageProxy, mirrorHorizontal: Boolean): Bitmap? {
         return runCatching {
-            val yBuffer = image.planes[0].buffer
-            val uBuffer = image.planes[1].buffer
-            val vBuffer = image.planes[2].buffer
-            val ySize = yBuffer.remaining()
-            val uSize = uBuffer.remaining()
-            val vSize = vBuffer.remaining()
-            val nv21 = ByteArray(ySize + uSize + vSize)
-            yBuffer.get(nv21, 0, ySize)
-            vBuffer.get(nv21, ySize, vSize)
-            uBuffer.get(nv21, ySize + vSize, uSize)
-            val yuv = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
-            val out = ByteArrayOutputStream()
-            yuv.compressToJpeg(Rect(0, 0, image.width, image.height), 75, out)
-            val raw = out.toByteArray()
-            val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@runCatching null
+            val decoded: Bitmap = when {
+                image.format == android.graphics.PixelFormat.RGBA_8888 -> {
+                    image.toBitmap()
+                }
+                image.format == ImageFormat.YUV_420_888 && image.planes.size >= 3 -> {
+                    runCatching { image.toBitmap() }.getOrElse {
+                        val nv21 = yuv420888ToNv21(
+                            width = image.width,
+                            height = image.height,
+                            yPlane = image.planes[0],
+                            uPlane = image.planes[1],
+                            vPlane = image.planes[2]
+                        )
+                        val yuv = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
+                        val out = ByteArrayOutputStream()
+                        yuv.compressToJpeg(Rect(0, 0, image.width, image.height), 85, out)
+                        val raw = out.toByteArray()
+                        BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                            ?: return@runCatching null
+                    }
+                }
+                else -> image.toBitmap()
+            }
+
             val rot = image.imageInfo.rotationDegrees
-            if (rot == 0) decoded
-            else {
-                val matrix = Matrix().apply { postRotate(rot.toFloat()) }
-                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            if (rot == 0 && !mirrorHorizontal) {
+                decoded
+            } else {
+                val matrix = Matrix().apply {
+                    if (rot != 0) postRotate(rot.toFloat())
+                    if (mirrorHorizontal) postScale(-1f, 1f)
+                }
+                val transformed = Bitmap.createBitmap(
+                    decoded,
+                    0,
+                    0,
+                    decoded.width,
+                    decoded.height,
+                    matrix,
+                    true
+                )
+                if (transformed !== decoded) {
+                    decoded.recycle()
+                }
+                transformed
             }
         }.getOrNull()
+    }
+
+    companion object {
+        /**
+         * Stride-safe YUV_420_888 -> NV21 packing respecting arbitrary sensor rowStride & pixelStride
+         * padding so frames never exhibit green/purple vertical striping on any Android hardware.
+         */
+        internal fun yuv420888ToNv21(
+            width: Int,
+            height: Int,
+            yPlane: ImageProxy.PlaneProxy,
+            uPlane: ImageProxy.PlaneProxy,
+            vPlane: ImageProxy.PlaneProxy
+        ): ByteArray {
+            val yBuffer = yPlane.buffer.duplicate().apply { rewind() }
+            val uBuffer = uPlane.buffer.duplicate().apply { rewind() }
+            val vBuffer = vPlane.buffer.duplicate().apply { rewind() }
+            return packYuv420888ToNv21(
+                width = width,
+                height = height,
+                yBytes = ByteArray(yBuffer.remaining()).also { yBuffer.get(it) },
+                yRowStride = yPlane.rowStride,
+                yPixelStride = yPlane.pixelStride,
+                uBytes = ByteArray(uBuffer.remaining()).also { uBuffer.get(it) },
+                uRowStride = uPlane.rowStride,
+                uPixelStride = uPlane.pixelStride,
+                vBytes = ByteArray(vBuffer.remaining()).also { vBuffer.get(it) },
+                vRowStride = vPlane.rowStride,
+                vPixelStride = vPlane.pixelStride
+            )
+        }
+
+        internal fun packYuv420888ToNv21(
+            width: Int,
+            height: Int,
+            yBytes: ByteArray,
+            yRowStride: Int,
+            yPixelStride: Int,
+            uBytes: ByteArray,
+            uRowStride: Int,
+            uPixelStride: Int,
+            vBytes: ByteArray,
+            vRowStride: Int,
+            vPixelStride: Int
+        ): ByteArray {
+            val ySize = width * height
+            val nv21 = ByteArray(ySize + (width * height) / 2)
+
+            var dstPos = 0
+            if (yPixelStride == 1 && yRowStride == width) {
+                System.arraycopy(yBytes, 0, nv21, 0, minOf(ySize, yBytes.size))
+                dstPos = ySize
+            } else {
+                for (row in 0 until height) {
+                    val rowStart = row * yRowStride
+                    if (yPixelStride == 1) {
+                        val copyLen = minOf(width, yBytes.size - rowStart).coerceAtLeast(0)
+                        if (copyLen > 0) System.arraycopy(yBytes, rowStart, nv21, dstPos, copyLen)
+                        dstPos += width
+                    } else {
+                        for (col in 0 until width) {
+                            val srcIdx = rowStart + col * yPixelStride
+                            nv21[dstPos++] = if (srcIdx < yBytes.size) yBytes[srcIdx] else 0
+                        }
+                    }
+                }
+            }
+
+            val chromaHeight = height / 2
+            val chromaWidth = width / 2
+            var uvDst = ySize
+            for (row in 0 until chromaHeight) {
+                val uRowStart = row * uRowStride
+                val vRowStart = row * vRowStride
+                for (col in 0 until chromaWidth) {
+                    val vIdx = vRowStart + col * vPixelStride
+                    val uIdx = uRowStart + col * uPixelStride
+                    if (uvDst + 1 < nv21.size) {
+                        nv21[uvDst++] = if (vIdx < vBytes.size) vBytes[vIdx] else 128.toByte()
+                        nv21[uvDst++] = if (uIdx < uBytes.size) uBytes[uIdx] else 128.toByte()
+                    }
+                }
+            }
+            return nv21
+        }
     }
 }

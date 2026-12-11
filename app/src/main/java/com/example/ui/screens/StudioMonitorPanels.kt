@@ -124,25 +124,35 @@ fun ProgramPreviewMonitorDeck(
             contentAlignment = Alignment.Center
         ) {
             when {
-                programBitmap != null -> {
-                    Image(
-                        bitmap = programBitmap.asImageBitmap(),
-                        contentDescription = "Live Viewfinder Preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
                 programIsInternal && cameraPermissionGranted -> {
                     val boundId = programChannel!!.channelId
                     AndroidView(
                         factory = { ctx ->
                             PreviewView(ctx).apply {
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                scaleType = PreviewView.ScaleType.FILL_CENTER
                             }
                         },
                         update = { pv ->
                             onBindCameraX(lifecycleOwner, pv, boundId)
                         },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // When broadcasting live scenes/overlays, show the composited live output on top
+                    if (isLiveBroadcasting && programBitmap != null) {
+                        Image(
+                            bitmap = programBitmap.asImageBitmap(),
+                            contentDescription = "Live Broadcast Output Preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                programBitmap != null -> {
+                    Image(
+                        bitmap = programBitmap.asImageBitmap(),
+                        contentDescription = "Live Viewfinder Preview",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

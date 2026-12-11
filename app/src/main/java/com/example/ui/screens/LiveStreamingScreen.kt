@@ -70,7 +70,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.camera.view.PreviewView
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ecosystem.InputSourceType
 import com.example.ecosystem.SceneLayoutType
 import com.example.model.EncoderPreference
 import com.example.model.LoopMode
@@ -119,6 +123,8 @@ fun LiveStreamingScreen(
     val scenes by ecosystem.scenes.collectAsStateWithLifecycle()
     val activeSceneId by ecosystem.activeSceneId.collectAsStateWithLifecycle()
     val programBmp by ecosystem.latestProgramBitmap.collectAsStateWithLifecycle()
+    val camPermGranted by ecosystem.cameraPermissionGranted.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val isPcMode = settings.operatingMode == OperatingMode.MOBILE_PLUS_PC
     val telemetry = when (settings.operatingMode) {
@@ -549,6 +555,11 @@ fun LiveStreamingScreen(
                         }
                     }
                 )
+                val programChannel = channels.firstOrNull { it.channelId == programId }
+                val programIsInternal = !isPcMode &&
+                    programChannel != null &&
+                    (programChannel.sourceType == InputSourceType.INTERNAL_CAMERA ||
+                        programChannel.channelId.startsWith("cam_usb_hal_"))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -557,21 +568,39 @@ fun LiveStreamingScreen(
                         .background(Color(0xFF070A10)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (programBmp != null) {
-                        Image(
-                            bitmap = programBmp!!.asImageBitmap(),
-                            contentDescription = "Starting camera preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.Cameraswitch, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(32.dp))
-                            Text(
-                                "Live camera compositor ready (${activeScene.layoutType.label})",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    when {
+                        programIsInternal && camPermGranted -> {
+                            val boundId = programChannel!!.channelId
+                            AndroidView(
+                                factory = { ctx ->
+                                    PreviewView(ctx).apply {
+                                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                                    }
+                                },
+                                update = { pv ->
+                                    ecosystem.bindLocalCameraPreview(lifecycleOwner, pv, boundId)
+                                },
+                                modifier = Modifier.fillMaxSize()
                             )
+                        }
+                        programBmp != null -> {
+                            Image(
+                                bitmap = programBmp!!.asImageBitmap(),
+                                contentDescription = "Starting camera preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        else -> {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Cameraswitch, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(32.dp))
+                                Text(
+                                    "Live camera compositor ready (${activeScene.layoutType.label})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
