@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.loopcast.k9m4vx"
+    applicationId = "com.example.loopcast.x"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
