@@ -11,17 +11,17 @@ import androidx.compose.ui.unit.dp
 
 private val LoopCastDarkColorScheme = darkColorScheme(
     primary = ElectricCyan,
-    onPrimary = Color(0xFF002029),
+    onPrimary = Color(0xFF041D29),
     primaryContainer = ElectricCyanDim,
-    onPrimaryContainer = Color(0xFFB8F3FF),
+    onPrimaryContainer = Color(0xFFC8EEFF),
     secondary = BroadcastCrimson,
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = BroadcastCrimsonDim,
-    onSecondaryContainer = Color(0xFFFFD9DF),
+    onSecondaryContainer = Color(0xFFFFDCE2),
     tertiary = StudioEmerald,
-    onTertiary = Color(0xFF002110),
+    onTertiary = Color(0xFF04210F),
     tertiaryContainer = StudioEmeraldDim,
-    onTertiaryContainer = Color(0xFF9CFFC2),
+    onTertiaryContainer = Color(0xFFBBF7D0),
     background = StudioObsidian,
     onBackground = StudioTextPrimary,
     surface = StudioPanel,
@@ -33,26 +33,26 @@ private val LoopCastDarkColorScheme = darkColorScheme(
     surfaceContainer = StudioSurfaceHigh,
     surfaceContainerHigh = StudioSurfaceHighest,
     outline = StudioBorder,
-    outlineVariant = Color(0xFF1F293D),
+    outlineVariant = Color(0xFF222938),
     error = BroadcastCrimson,
     onError = Color.White,
     errorContainer = BroadcastCrimsonDim,
-    onErrorContainer = Color(0xFFFFD9DF)
+    onErrorContainer = Color(0xFFFFDCE2)
 )
 
 private val LoopCastLightColorScheme = lightColorScheme(
-    primary = Color(0xFF006780),
+    primary = Color(0xFF0284C7),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFC2EDFA),
-    onPrimaryContainer = Color(0xFF001F28),
-    secondary = Color(0xFFC61D3D),
+    primaryContainer = Color(0xFFD8F1FF),
+    onPrimaryContainer = Color(0xFF001E2E),
+    secondary = Color(0xFFE11D48),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFD9DF),
-    onSecondaryContainer = Color(0xFF40000D),
-    tertiary = Color(0xFF006D39),
+    secondaryContainer = Color(0xFFFFE0E6),
+    onSecondaryContainer = Color(0xFF3F0010),
+    tertiary = Color(0xFF16A34A),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFF9DF6BE),
-    onTertiaryContainer = Color(0xFF00210E),
+    tertiaryContainer = Color(0xFFDCFCE7),
+    onTertiaryContainer = Color(0xFF052E16),
     background = LightCanvas,
     onBackground = LightTextPrimary,
     surface = LightPanel,
@@ -60,15 +60,16 @@ private val LoopCastLightColorScheme = lightColorScheme(
     surfaceVariant = LightSurfaceHigh,
     onSurfaceVariant = LightTextSecondary,
     outline = LightBorder,
-    error = Color(0xFFC61D3D),
+    outlineVariant = Color(0xFFE5EAF2),
+    error = Color(0xFFE11D48),
     onError = Color.White
 )
 
 val StudioShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(22.dp)
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(26.dp)
 )
 
 @Composable

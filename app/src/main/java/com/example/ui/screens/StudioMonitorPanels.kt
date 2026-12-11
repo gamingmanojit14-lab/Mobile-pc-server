@@ -6,12 +6,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.QrCode2
@@ -34,7 +31,6 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,7 +38,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +60,7 @@ import com.example.ecosystem.WirelessCameraJoinRequest
 import com.example.ecosystem.WirelessCameraServerStatus
 import com.example.ecosystem.WirelessCameraSession
 import com.example.ui.components.StatusLedBadge
+import com.example.ui.components.StudioExpandableSection
 import com.example.ui.components.StudioPanelCard
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.theme.BroadcastCrimson
@@ -98,32 +94,32 @@ fun ProgramPreviewMonitorDeck(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Program & Preview Monitor", style = MaterialTheme.typography.titleLarge)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Live Viewfinder", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    if (isPcRemoteMode) "Remote PC Monitor — PC Server processes & encodes output"
-                    else "Live Program feed stays continuous while switching cameras",
+                    if (isPcRemoteMode) "Your PC handles encoding while you control shots here"
+                    else "Your stream stays smooth even when you switch cameras",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             StatusLedBadge(
-                label = if (isLiveBroadcasting) "ON AIR" else "STANDBY",
+                label = if (isLiveBroadcasting) "On air" else "Ready",
                 color = if (isLiveBroadcasting) BroadcastCrimson else StudioEmerald
             )
         }
 
-        // Main Program Monitor (16:9)
+        // Main 16:9 Viewfinder
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF070B12))
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF080A0F))
                 .border(
-                    width = 1.5.dp,
-                    color = if (isLiveBroadcasting) BroadcastCrimson else MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(12.dp)
+                    width = 1.dp,
+                    color = if (isLiveBroadcasting) BroadcastCrimson.copy(alpha = 0.8f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(16.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -131,7 +127,7 @@ fun ProgramPreviewMonitorDeck(
                 programBitmap != null -> {
                     Image(
                         bitmap = programBitmap.asImageBitmap(),
-                        contentDescription = "Program Live Output Preview",
+                        contentDescription = "Live Viewfinder Preview",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -153,25 +149,31 @@ fun ProgramPreviewMonitorDeck(
                 !isPcRemoteMode && !cameraPermissionGranted -> {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(16.dp)
                     ) {
-                        Icon(Icons.Default.Videocam, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(32.dp))
-                        Text("Camera permission needed for live local preview", style = MaterialTheme.typography.bodySmall)
+                        Icon(Icons.Default.Videocam, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(34.dp))
+                        Text(
+                            "Allow camera access to see your live preview",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Button(
                             onClick = onRequestCameraPermission,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_grant_camera_button")
                         ) {
-                            Text("Grant Camera Permission")
+                            Text("Enable Camera")
                         }
                     }
                 }
                 else -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Default.Videocam, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(30.dp))
                         Text(
-                            text = programChannel?.label ?: if (isPcRemoteMode) "No PC camera active yet" else "Select a Camera Source",
-                            style = MaterialTheme.typography.labelLarge
+                            text = programChannel?.label ?: if (isPcRemoteMode) "Waiting for a PC camera" else "Pick a camera below",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -180,22 +182,22 @@ fun ProgramPreviewMonitorDeck(
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(8.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = BroadcastCrimson.copy(alpha = 0.88f)
+                    .padding(10.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = if (isLiveBroadcasting) BroadcastCrimson.copy(alpha = 0.9f) else Color(0xAA0C0E13)
             ) {
                 Text(
-                    text = "PROGRAM: ${programChannel?.label ?: "None"}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    text = "Main • ${programChannel?.label ?: "None"}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // Secondary Preview Strip + Take/Swap Button
+        // Next Shot Preview + Smooth Switch Button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -204,42 +206,48 @@ fun ProgramPreviewMonitorDeck(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(74.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF0A101A))
-                    .border(1.dp, ElectricCyan.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                    .height(68.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0C1018))
+                    .border(0.75.dp, ElectricCyan.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (previewBitmap != null) {
                     Image(
                         bitmap = previewBitmap.asImageBitmap(),
-                        contentDescription = "Preview Camera Feed",
+                        contentDescription = "Next Camera Preview",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                Text(
-                    text = "PREVIEW: ${previewChannel?.label ?: "None selected"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Surface(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .background(Color(0xAA000000))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                        .padding(6.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xB3000000)
+                ) {
+                    Text(
+                        text = "Next • ${previewChannel?.label ?: "None queued"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
             Button(
                 onClick = onSwapPreviewToProgram,
                 enabled = previewChannel != null,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
-                    .height(48.dp)
+                    .height(50.dp)
                     .testTag("studio_swap_preview_button")
             ) {
-                Icon(Icons.Default.SwapHoriz, contentDescription = "Take Preview to Program")
+                Icon(Icons.Default.SwapHoriz, contentDescription = "Switch to Next Camera")
                 Spacer(Modifier.width(6.dp))
-                Text("Take / Cut")
+                Text("Switch")
             }
         }
     }
@@ -256,54 +264,60 @@ fun MultiCameraChannelStrip(
 ) {
     StudioPanelCard {
         StudioSectionHeader(
-            title = "Multi-Camera Sources (${channels.size} / Cap $maxConcurrentCameras)",
-            subtitle = "Tap a channel to send live to Program or stage in Preview",
+            title = "Cameras (${channels.size})",
+            subtitle = "Choose which camera is live now or stage one next (up to $maxConcurrentCameras)",
             trailing = {
                 OutlinedButton(
                     onClick = onRescanCameras,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_rescan_cameras")
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Rescan Cameras", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Cameras", modifier = Modifier.size(18.dp))
                 }
             }
         )
         if (channels.isEmpty()) {
             Text(
-                "No camera sources detected for this mode yet. Grant Camera permission, connect a wireless phone camera, or attach a USB OTG camera.",
+                "No cameras ready yet. Allow camera access, connect a wireless phone, or plug in a USB camera.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 channels.forEach { ch ->
                     val roleColor = when (ch.role) {
                         CameraRole.PROGRAM -> BroadcastCrimson
                         CameraRole.PREVIEW -> ElectricCyan
                         CameraRole.STANDBY -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
+                    val roleLabel = when (ch.role) {
+                        CameraRole.PROGRAM -> "Main"
+                        CameraRole.PREVIEW -> "Next"
+                        CameraRole.STANDBY -> "Ready"
+                    }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         border = BorderStroke(
-                            1.dp,
-                            if (ch.role == CameraRole.PROGRAM) BroadcastCrimson else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            width = if (ch.role == CameraRole.PROGRAM) 1.dp else 0.75.dp,
+                            color = if (ch.role == CameraRole.PROGRAM) BroadcastCrimson.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(ch.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    StatusLedBadge(label = ch.role.label, color = roleColor)
+                                    StatusLedBadge(label = roleLabel, color = roleColor)
                                 }
                                 Text(
-                                    "${ch.sourceType.label} • ${ch.resolution} @ ${ch.fps}fps • ${ch.status.label}",
+                                    "${ch.sourceType.label} • ${ch.resolution} • ${ch.status.label}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (ch.status == InputConnectionStatus.ERROR || ch.status == InputConnectionStatus.UNSUPPORTED) {
                                         SignalAmber
@@ -315,21 +329,24 @@ fun MultiCameraChannelStrip(
                                     Text(ch.lastError, style = MaterialTheme.typography.labelSmall, color = SignalAmber)
                                 }
                             }
+                            Spacer(Modifier.width(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(
                                     onClick = { onSetPreview(ch.channelId) },
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.height(48.dp).testTag("cam_preview_${ch.channelId}")
                                 ) {
-                                    Text("PVW")
+                                    Text("Next")
                                 }
                                 Button(
                                     onClick = { onSwitchProgram(ch.channelId) },
+                                    shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (ch.role == CameraRole.PROGRAM) BroadcastCrimson else MaterialTheme.colorScheme.primary
                                     ),
                                     modifier = Modifier.height(48.dp).testTag("cam_program_${ch.channelId}")
                                 ) {
-                                    Text("LIVE")
+                                    Text("Live")
                                 }
                             }
                         }
@@ -352,60 +369,56 @@ fun WirelessCameraHubPanel(
     onRejectRequest: (String) -> Unit,
     onDisconnectClient: (String) -> Unit
 ) {
-    StudioPanelCard(accentBorder = if (serverStatus.running) StudioEmerald.copy(alpha = 0.6f) else null) {
-        StudioSectionHeader(
-            title = if (isPcRemoteMode) "PC Wireless Mobile Camera Hub" else "Wireless Mobile Camera Server (LAN)",
-            subtitle = if (isPcRemoteMode) {
-                "Secondary phones connect directly to PC Server via Browser URL / QR + PIN"
-            } else {
-                "Connect secondary phone cameras via HTTPS Browser URL / QR + 6-digit PIN"
-            },
-            trailing = {
-                StatusLedBadge(
-                    label = if (serverStatus.running) "ACTIVE (${serverStatus.connectedCount})" else "STOPPED",
-                    color = if (serverStatus.running) StudioEmerald else SignalAmber
-                )
-            }
-        )
-
+    val waiting = pendingRequests.filter { it.state == WirelessApprovalState.PENDING_APPROVAL }
+    StudioExpandableSection(
+        title = if (isPcRemoteMode) "Wireless Phone Cameras (via PC)" else "Add Another Phone Wirelessly",
+        subtitle = when {
+            waiting.isNotEmpty() -> "${waiting.size} phone waiting for your approval"
+            serverStatus.running -> "${serverStatus.connectedCount} wireless camera(s) connected • PIN ${serverStatus.pin}"
+            isPcRemoteMode -> "Join extra phones directly to your PC via browser link & PIN"
+            else -> "Turn any nearby phone on your Wi-Fi into a wireless camera"
+        },
+        initiallyExpanded = serverStatus.running || waiting.isNotEmpty(),
+        accentColor = if (waiting.isNotEmpty()) SignalAmber else StudioEmerald,
+        trailingBadge = if (serverStatus.running) "Open (${serverStatus.connectedCount})" else null
+    ) {
         if (!isPcRemoteMode) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = if (serverStatus.running) onStopServer else onStartServer,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (serverStatus.running) BroadcastCrimson else StudioEmerald
-                    ),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("wireless_server_toggle")
-                ) {
-                    Icon(Icons.Default.WifiTethering, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (serverStatus.running) "Stop Wireless Cam Server" else "Start Wireless Cam Server")
-                }
+            Button(
+                onClick = if (serverStatus.running) onStopServer else onStartServer,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (serverStatus.running) BroadcastCrimson else StudioEmerald
+                ),
+                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("wireless_server_toggle")
+            ) {
+                Icon(Icons.Default.WifiTethering, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (serverStatus.running) "Close Wireless Camera Room" else "Open Wireless Camera Room")
             }
         }
 
         if (serverStatus.running) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "6-Digit Pairing PIN: ${serverStatus.pin}",
+                        text = "Invite PIN: ${serverStatus.pin}",
                         style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
                         color = ElectricCyan
                     )
                     Text(
-                        text = "Browser URL: ${serverStatus.joinUrl}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                        text = "Open in phone browser: ${serverStatus.joinUrl}",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Default.QrCode2, contentDescription = "QR Pairing URI", tint = StudioEmerald, modifier = Modifier.size(18.dp))
                         Text(
                             text = serverStatus.qrUri,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -419,18 +432,17 @@ fun WirelessCameraHubPanel(
             Text(serverStatus.lastError, style = MaterialTheme.typography.bodySmall, color = BroadcastCrimson)
         }
 
-        val waiting = pendingRequests.filter { it.state == WirelessApprovalState.PENDING_APPROVAL }
         if (waiting.isNotEmpty()) {
-            Text("Pending Connection Approvals (${waiting.size})", style = MaterialTheme.typography.titleSmall, color = SignalAmber)
+            Text("Waiting for your approval", style = MaterialTheme.typography.titleSmall, color = SignalAmber)
             waiting.forEach { req ->
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF1E1910),
-                    border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF211B11),
+                    border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -445,18 +457,20 @@ fun WirelessCameraHubPanel(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
                                 onClick = { onRejectRequest(req.requestId) },
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.height(48.dp).testTag("wireless_reject_${req.requestId}")
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = "Reject wireless camera")
+                                Icon(Icons.Default.Close, contentDescription = "Decline wireless camera")
                             }
                             Button(
                                 onClick = { onApproveRequest(req.requestId) },
+                                shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
                                 modifier = Modifier.height(48.dp).testTag("wireless_approve_${req.requestId}")
                             ) {
                                 Icon(Icons.Default.Check, contentDescription = "Accept wireless camera")
                                 Spacer(Modifier.width(4.dp))
-                                Text("Accept")
+                                Text("Allow")
                             }
                         }
                     }
@@ -465,7 +479,7 @@ fun WirelessCameraHubPanel(
         }
 
         if (activeSessions.isNotEmpty()) {
-            Text("Connected Wireless Cameras", style = MaterialTheme.typography.titleSmall)
+            Text("Connected wireless phones", style = MaterialTheme.typography.titleSmall)
             activeSessions.forEach { sess ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -475,16 +489,17 @@ fun WirelessCameraHubPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(sess.deviceName, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "${sess.resolution} • ${sess.framesReceived} video frames • ${sess.remoteAddress}",
+                            "${sess.resolution} • ${sess.framesReceived} frames • ${sess.remoteAddress}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     OutlinedButton(
                         onClick = { onDisconnectClient(sess.clientId) },
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.height(48.dp)
                     ) {
-                        Text("Disconnect")
+                        Text("Remove")
                     }
                 }
             }
@@ -500,44 +515,50 @@ fun UsbDeviceInspectorPanel(
     onRescanUsb: () -> Unit,
     onRequestUsbPermission: (Int) -> Unit
 ) {
-    StudioPanelCard {
-        StudioSectionHeader(
-            title = "USB External Cameras & Audio (OTG)",
-            subtitle = if (isPcRemoteMode) "In Only PC Mode, attach USB cameras/mics directly to your PC"
-            else if (usbHostSupported) "Detects UVC webcams, HDMI capture cards, and USB audio interfaces"
-            else "USB Host (OTG) hardware feature unavailable on this device",
-            trailing = {
-                OutlinedButton(
-                    onClick = onRescanUsb,
-                    enabled = !isPcRemoteMode,
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("usb_rescan_button")
-                ) {
-                    Icon(Icons.Default.Usb, contentDescription = "Scan USB Devices")
-                }
+    StudioExpandableSection(
+        title = "USB Cameras & Capture Cards",
+        subtitle = when {
+            isPcRemoteMode -> "Plug USB webcams or capture cards into your PC"
+            usbDevices.isNotEmpty() -> "${usbDevices.size} USB device(s) found"
+            usbHostSupported -> "Plug in a USB webcam or capture card via OTG adapter"
+            else -> "USB Host is not supported on this phone"
+        },
+        initiallyExpanded = usbDevices.isNotEmpty(),
+        accentColor = ElectricCyan
+    ) {
+        if (!isPcRemoteMode) {
+            OutlinedButton(
+                onClick = onRescanUsb,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("usb_rescan_button")
+            ) {
+                Icon(Icons.Default.Usb, contentDescription = "Scan USB Devices")
+                Spacer(Modifier.width(8.dp))
+                Text("Check Connected USB Devices")
             }
-        )
+        }
 
         if (isPcRemoteMode) {
             Text(
-                "PC-attached USB cameras appear automatically in Multi-Camera Sources above.",
+                "Cameras plugged into your PC show up automatically in your Cameras list above.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else if (usbDevices.isEmpty()) {
             Text(
-                "No USB Video/Audio device attached. Plug in a UVC webcam, HDMI capture card, or USB mic via OTG adapter.",
+                "No USB camera or microphone plugged in right now.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
             usbDevices.forEach { dev ->
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -552,13 +573,14 @@ fun UsbDeviceInspectorPanel(
                         if (!dev.permissionGranted) {
                             Button(
                                 onClick = { onRequestUsbPermission(dev.deviceId) },
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.height(48.dp).testTag("usb_perm_${dev.deviceId}")
                             ) {
-                                Text("Grant USB")
+                                Text("Allow")
                             }
                         } else {
                             StatusLedBadge(
-                                label = if (dev.compatible) "READY" else "NO HAL",
+                                label = if (dev.compatible) "Ready" else "Unsupported",
                                 color = if (dev.compatible) StudioEmerald else SignalAmber
                             )
                         }

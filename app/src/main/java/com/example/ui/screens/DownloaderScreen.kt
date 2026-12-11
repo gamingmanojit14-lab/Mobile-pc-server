@@ -587,18 +587,20 @@ fun DownloaderScreen(
             }
         }
 
-        // Batch Download Queue (Preserved Existing Feature)
-        StudioPanelCard {
-            StudioSectionHeader(
-                title = "Batch Download Queue",
-                subtitle = "Paste one URL per line to download using ${downloadMode.shortLabel}"
-            )
+        // Batch Download Queue (Clean collapsible drawer)
+        com.example.ui.components.StudioExpandableSection(
+            title = "Download Multiple Links at Once",
+            subtitle = "Paste a list of links to save them one after another",
+            initiallyExpanded = false,
+            accentColor = ElectricCyan
+        ) {
             OutlinedTextField(
                 value = batchUrls,
                 onValueChange = { batchUrls = it },
-                label = { Text("Batch URLs (one per line)") },
+                label = { Text("Links (one per line)") },
                 minLines = 2,
                 maxLines = 5,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("downloader_batch_input")
@@ -620,12 +622,13 @@ fun DownloaderScreen(
                     batchUrls = ""
                 },
                 enabled = batchUrls.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("downloader_batch_start")
             ) {
-                Text("Start Batch Queue (${downloadMode.shortLabel})")
+                Text("Download All (${downloadMode.shortLabel})")
             }
         }
 

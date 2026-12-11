@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
@@ -27,12 +27,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +48,7 @@ import com.example.ecosystem.SceneLayoutType
 import com.example.ecosystem.SceneTransitionMode
 import com.example.model.OperatingMode
 import com.example.ui.components.StatusLedBadge
+import com.example.ui.components.StudioExpandableSection
 import com.example.ui.components.StudioPanelCard
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.TelemetryMetricTile
@@ -62,6 +63,7 @@ import com.example.ui.viewmodel.StudioViewModel
 fun BroadcastStudioScreen(viewModel: StudioViewModel) {
     val ecosystem = viewModel.ecosystem
     val scope = rememberCoroutineScope()
+
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val profiles by viewModel.streamProfiles.collectAsStateWithLifecycle()
     val capability by ecosystem.capabilityProfile.collectAsStateWithLifecycle()
@@ -117,6 +119,14 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
         }
     }
 
+    LaunchedEffect(settings.operatingMode) {
+        if (settings.operatingMode == OperatingMode.MOBILE_PLUS_PC) {
+            ecosystem.refreshPcBroadcastHubState(viewModel.remotePcEngine)
+        } else {
+            ecosystem.refreshLocalCapabilitiesAndDevices(settings.operatingMode)
+        }
+    }
+
     val programChannel = channels.firstOrNull { it.channelId == programId }
     val previewChannel = channels.firstOrNull { it.channelId == previewId }
     val activeScene = scenes.firstOrNull { it.sceneId == activeSceneId } ?: scenes.first()
@@ -125,10 +135,10 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Strict Mode Role Banner
+        // Simple Mode Summary Pill
         StudioPanelCard(
             accentBorder = when (settings.operatingMode) {
                 OperatingMode.BUILT_IN_ANDROID -> StudioEmerald
@@ -141,29 +151,34 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = when (settings.operatingMode) {
-                            OperatingMode.BUILT_IN_ANDROID -> "Only Mobile Mode • Built-in Broadcast Hub"
-                            OperatingMode.MOBILE_ONLY -> "Termux Mode • Hybrid Broadcast Controller"
-                            OperatingMode.MOBILE_PLUS_PC -> "Only PC Mode • Android Remote Controller"
+                            OperatingMode.BUILT_IN_ANDROID -> "Phone Studio"
+                            OperatingMode.MOBILE_ONLY -> "Termux Hybrid Studio"
+                            OperatingMode.MOBILE_PLUS_PC -> "PC Studio Remote"
                         },
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        capability.notes,
+                        text = when (settings.operatingMode) {
+                            OperatingMode.BUILT_IN_ANDROID -> "Cameras, scenes & streaming run smoothly right on your phone"
+                            OperatingMode.MOBILE_ONLY -> "Combines phone cameras with your existing Termux setup"
+                            OperatingMode.MOBILE_PLUS_PC -> "Your PC handles all video & cameras — use your phone as a remote"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 StatusLedBadge(
-                    label = if (isPcRemoteMode) "REMOTE UI" else "LOCAL HUB",
+                    label = if (isPcRemoteMode) "Remote" else "On device",
                     color = if (isPcRemoteMode) ElectricCyan else StudioEmerald
                 )
             }
         }
 
-        // Program & Preview Dual Monitor Deck
+        // Program & Preview Cinema Monitor
         ProgramPreviewMonitorDeck(
             isPcRemoteMode = isPcRemoteMode,
             isLiveBroadcasting = composerMetrics.isLiveBroadcasting,
@@ -177,25 +192,84 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
             onSwapPreviewToProgram = { ecosystem.swapPreviewToProgram(scope) }
         )
 
-        // Multi-Camera Live Control Bar (RTMP + Local MP4 Recording)
+        // Clean Go-Live Bar + Collapsible Destination Settings
         if (!isPcRemoteMode) {
-            StudioPanelCard {
+            StudioPanelCard(accentBorder = if (composerMetrics.isLiveBroadcasting) BroadcastCrimson else null) {
                 StudioSectionHeader(
-                    title = "Live Broadcast Output",
-                    subtitle = "Persistent RTMP/RTMPS connection — camera switches stay live"
+                    title = if (composerMetrics.isLiveBroadcasting) "Broadcasting Live" else "Go Live",
+                    subtitle = if (composerMetrics.isLiveBroadcasting) {
+                        "Switching cameras stays seamless without dropping your stream"
+                    } else {
+                        defaultProfile?.let { "Ready with profile: ${it.name}" } ?: "Add your destination link and stream key below"
+                    },
+                    trailing = {
+                        StatusLedBadge(
+                            label = if (composerMetrics.isLiveBroadcasting) "On air" else "Standby",
+                            color = if (composerMetrics.isLiveBroadcasting) BroadcastCrimson else StudioEmerald
+                        )
+                    }
                 )
+
+                Button(
+                    onClick = {
+                        if (composerMetrics.isLiveBroadcasting) {
+                            ecosystem.stopLiveStudioBroadcast()
+                        } else {
+                            ecosystem.startLiveStudioBroadcast(
+                                scope = scope,
+                                serverUrl = rtmpUrl,
+                                streamKey = streamKey,
+                                resolution = capability.recommendedVideoResolution,
+                                fps = 30,
+                                videoBitrateKbps = 3500,
+                                audioBitrateKbps = 128,
+                                recordLocally = recordLocally
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (composerMetrics.isLiveBroadcasting) BroadcastCrimson else StudioEmerald
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("studio_go_live_button")
+                ) {
+                    Icon(if (composerMetrics.isLiveBroadcasting) Icons.Default.Stop else Icons.Default.LiveTv, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (composerMetrics.isLiveBroadcasting) "End Live Broadcast" else "Go Live Now")
+                }
+
+                if (composerMetrics.isLiveBroadcasting) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        TelemetryMetricTile("Video", "${composerMetrics.encodedVideoFrames} frames", ElectricCyan, Modifier.weight(1f))
+                        TelemetryMetricTile("Audio", "${composerMetrics.encodedAudioFrames} frames", StudioEmerald, Modifier.weight(1f))
+                        TelemetryMetricTile("Save MP4", if (composerMetrics.isRecordingLocally) "Recording" else "Off", SignalAmber, Modifier.weight(1f))
+                    }
+                }
+                if (!composerMetrics.lastError.isNullOrBlank()) {
+                    Text(composerMetrics.lastError!!, style = MaterialTheme.typography.bodySmall, color = BroadcastCrimson)
+                }
+            }
+
+            StudioExpandableSection(
+                title = "Stream Destination & Local Recording",
+                subtitle = if (streamKey.isBlank()) "Enter your stream link & key" else "Destination configured • Local MP4 ${if (recordLocally) "on" else "off"}",
+                initiallyExpanded = streamKey.isBlank(),
+                accentColor = ElectricCyan
+            ) {
                 OutlinedTextField(
                     value = rtmpUrl,
                     onValueChange = { rtmpUrl = it },
-                    label = { Text("RTMP / RTMPS Server URL") },
+                    label = { Text("Stream server URL") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = streamKey,
                     onValueChange = { streamKey = it },
-                    label = { Text("Stream Key") },
+                    label = { Text("Stream key") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -203,51 +277,20 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Simultaneous Local MP4 Recording", style = MaterialTheme.typography.bodyMedium)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Save a copy to phone", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Records MP4 alongside your live broadcast",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Switch(checked = recordLocally, onCheckedChange = { recordLocally = it })
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = {
-                            if (composerMetrics.isLiveBroadcasting) {
-                                ecosystem.stopLiveStudioBroadcast()
-                            } else {
-                                ecosystem.startLiveStudioBroadcast(
-                                    scope = scope,
-                                    serverUrl = rtmpUrl,
-                                    streamKey = streamKey,
-                                    resolution = capability.recommendedVideoResolution,
-                                    fps = 30,
-                                    videoBitrateKbps = 3500,
-                                    audioBitrateKbps = 128,
-                                    recordLocally = recordLocally
-                                )
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (composerMetrics.isLiveBroadcasting) BroadcastCrimson else StudioEmerald
-                        ),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("studio_go_live_button")
-                    ) {
-                        Icon(if (composerMetrics.isLiveBroadcasting) Icons.Default.Stop else Icons.Default.LiveTv, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (composerMetrics.isLiveBroadcasting) "Stop Live Studio" else "Go Live (Multi-Cam)")
-                    }
-                }
-                if (composerMetrics.isLiveBroadcasting) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        TelemetryMetricTile("Video Frames", composerMetrics.encodedVideoFrames.toString(), ElectricCyan, Modifier.weight(1f))
-                        TelemetryMetricTile("Audio Frames", composerMetrics.encodedAudioFrames.toString(), StudioEmerald, Modifier.weight(1f))
-                        TelemetryMetricTile("Rec", if (composerMetrics.isRecordingLocally) "MP4 ON" else "OFF", SignalAmber, Modifier.weight(1f))
-                    }
-                }
-                if (!composerMetrics.lastError.isNullOrBlank()) {
-                    Text(composerMetrics.lastError!!, style = MaterialTheme.typography.bodySmall, color = BroadcastCrimson)
                 }
             }
         }
 
-        // Dynamic Multi-Camera Source Switcher
+        // Multi-Camera Switcher
         MultiCameraChannelStrip(
             channels = channels,
             maxConcurrentCameras = capability.maxConcurrentCameras,
@@ -265,8 +308,8 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
         // Scenes & Smooth Transitions
         StudioPanelCard {
             StudioSectionHeader(
-                title = "Scene Layouts & Transitions",
-                subtitle = "Single Full, PiP, Side-by-Side, and Gaming + Facecam"
+                title = "Scene Layouts",
+                subtitle = "Choose how cameras and screen overlays appear on stream"
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 scenes.forEach { sc ->
@@ -277,8 +320,8 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
                     )
                 }
             }
-            Text("Layout", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Layout Style", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SceneLayoutType.entries.forEach { layout ->
                     FilterChip(
                         selected = activeScene.layoutType == layout,
@@ -287,7 +330,7 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
                     )
                 }
             }
-            Text("Transition", style = MaterialTheme.typography.labelLarge)
+            Text("Switch Effect", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SceneTransitionMode.entries.forEach { mode ->
                     FilterChip(
@@ -299,28 +342,37 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
             }
         }
 
-        // Mobile Gaming & Screen Capture + Facecam Overlay
+        // Wireless Phone Camera Hub (Auto-expand if active or someone is waiting for approval!)
+        WirelessCameraHubPanel(
+            isPcRemoteMode = isPcRemoteMode,
+            serverStatus = wirelessStatus,
+            pendingRequests = pendingWireless,
+            activeSessions = activeWirelessSessions,
+            onStartServer = { ecosystem.startWirelessCameraServer(scope) },
+            onStopServer = { ecosystem.stopWirelessCameraServer() },
+            onApproveRequest = { reqId -> ecosystem.approveWirelessJoin(reqId, scope) },
+            onRejectRequest = { reqId -> ecosystem.rejectWirelessJoin(reqId, scope) },
+            onDisconnectClient = { cid -> ecosystem.disconnectWirelessClient(cid) }
+        )
+
+        // Gaming & Screen Capture + Facecam
         if (!isPcRemoteMode) {
-            StudioPanelCard(accentBorder = if (gamingCfg.active) StudioEmerald else null) {
-                StudioSectionHeader(
-                    title = "Gaming Screen + Facecam Overlay",
-                    subtitle = gamingCfg.statusText,
-                    trailing = {
-                        StatusLedBadge(
-                            label = if (gamingCfg.active) "CAPTURING" else "READY",
-                            color = if (gamingCfg.active) StudioEmerald else SignalAmber
-                        )
-                    }
-                )
+            StudioExpandableSection(
+                title = "Game Screen & Facecam",
+                subtitle = if (gamingCfg.active) gamingCfg.statusText else "Stream gameplay with optional corner facecam",
+                initiallyExpanded = gamingCfg.active,
+                accentColor = if (gamingCfg.active) StudioEmerald else ElectricCyan,
+                trailingBadge = if (gamingCfg.active) "Active" else null
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Capture Internal Game Audio", style = MaterialTheme.typography.bodyMedium)
+                        Text("Include in-game sound", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            gamingCfg.systemAudioBlockedReason ?: "Android 10+ AudioPlaybackCapture (Unprocessed — No NS)",
+                            gamingCfg.systemAudioBlockedReason ?: "Captures crisp game audio cleanly without voice filtering",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (gamingCfg.systemAudioBlockedReason != null) SignalAmber else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -336,14 +388,14 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Enable Facecam PiP Overlay", style = MaterialTheme.typography.bodyMedium)
+                    Text("Show corner facecam", style = MaterialTheme.typography.bodyMedium)
                     Switch(
                         checked = gamingCfg.facecamEnabled,
                         onCheckedChange = { enabled -> ecosystem.updateGamingConfig { it.copy(facecamEnabled = enabled) } }
                     )
                 }
                 if (gamingCfg.facecamEnabled) {
-                    Text("Facecam Corner Position", style = MaterialTheme.typography.labelLarge)
+                    Text("Facecam corner", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FacecamPosition.entries.forEach { pos ->
                             FilterChip(
@@ -353,7 +405,7 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
                             )
                         }
                     }
-                    Text("Facecam Size: ${gamingCfg.facecamSizePercent}%", style = MaterialTheme.typography.labelLarge)
+                    Text("Facecam size (${gamingCfg.facecamSizePercent}%)", style = MaterialTheme.typography.labelLarge)
                     Slider(
                         value = gamingCfg.facecamSizePercent.toFloat(),
                         onValueChange = { pct -> ecosystem.updateGamingConfig { it.copy(facecamSizePercent = pct.toInt()) } },
@@ -373,29 +425,17 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (gamingCfg.active) BroadcastCrimson else ElectricCyan
                     ),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("studio_gaming_capture_button")
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("studio_gaming_capture_button")
                 ) {
                     Icon(if (gamingCfg.active) Icons.Default.Stop else Icons.Default.SportsEsports, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (gamingCfg.active) "Stop Game Screen Capture" else "Start Game Screen Capture")
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (gamingCfg.active) "Stop Screen Capture" else "Share Game or Screen")
                 }
             }
         }
 
-        // Wireless Mobile Camera Hub
-        WirelessCameraHubPanel(
-            isPcRemoteMode = isPcRemoteMode,
-            serverStatus = wirelessStatus,
-            pendingRequests = pendingWireless,
-            activeSessions = activeWirelessSessions,
-            onStartServer = { ecosystem.startWirelessCameraServer(scope) },
-            onStopServer = { ecosystem.stopWirelessCameraServer() },
-            onApproveRequest = { reqId -> ecosystem.approveWirelessJoin(reqId, scope) },
-            onRejectRequest = { reqId -> ecosystem.rejectWirelessJoin(reqId, scope) },
-            onDisconnectClient = { cid -> ecosystem.disconnectWirelessClient(cid) }
-        )
-
-        // USB External Camera & Audio Inspector
+        // USB Cameras & Audio (Collapsible unless USB device attached)
         UsbDeviceInspectorPanel(
             isPcRemoteMode = isPcRemoteMode,
             usbHostSupported = usbHostSupported,
@@ -404,16 +444,17 @@ fun BroadcastStudioScreen(viewModel: StudioViewModel) {
             onRequestUsbPermission = { devId -> ecosystem.requestUsbPermission(devId) }
         )
 
-        // Dynamic Hardware & Capability Metrics
-        StudioPanelCard {
-            StudioSectionHeader(
-                title = "Dynamic Capacity & Hardware",
-                subtitle = "Computed automatically from real device / PC resources"
-            )
+        // Subtle Hardware Capacity Summary
+        StudioExpandableSection(
+            title = "Studio Capacity",
+            subtitle = "Auto-tuned for your ${if (isPcRemoteMode) "PC" else "phone"}: up to ${capability.maxConcurrentCameras} cameras at ${capability.recommendedVideoResolution}",
+            initiallyExpanded = false,
+            accentColor = StudioEmerald
+        ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                TelemetryMetricTile("Max Cams", capability.maxConcurrentCameras.toString(), ElectricCyan, Modifier.weight(1f))
-                TelemetryMetricTile("Audio Ch", capability.maxConcurrentAudioChannels.toString(), StudioEmerald, Modifier.weight(1f))
-                TelemetryMetricTile("Rec Res", capability.recommendedVideoResolution, SignalAmber, Modifier.weight(1f))
+                TelemetryMetricTile("Camera limit", "${capability.maxConcurrentCameras} cams", ElectricCyan, Modifier.weight(1f))
+                TelemetryMetricTile("Audio tracks", "${capability.maxConcurrentAudioChannels} ch", StudioEmerald, Modifier.weight(1f))
+                TelemetryMetricTile("Best quality", capability.recommendedVideoResolution, SignalAmber, Modifier.weight(1f))
             }
         }
         Spacer(Modifier.height(12.dp))

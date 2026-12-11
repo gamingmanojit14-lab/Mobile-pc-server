@@ -2,13 +2,14 @@ package com.example.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.model.EncoderPreference
 import com.example.model.MicSource
 import com.example.model.OperatingMode
@@ -17,8 +18,21 @@ import com.example.model.StreamPlatform
 import com.example.model.TransferMethod
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.util.WeakHashMap
 
-private val Context.studioDataStore: DataStore<Preferences> by preferencesDataStore(name = "loopcast_prefs")
+private val studioDataStoreLock = Any()
+private val studioDataStores = WeakHashMap<Context, DataStore<Preferences>>()
+
+private fun getOrCreateStudioDataStore(context: Context): DataStore<Preferences> {
+    val appCtx = context.applicationContext ?: context
+    return synchronized(studioDataStoreLock) {
+        studioDataStores.getOrPut(appCtx) {
+            PreferenceDataStoreFactory.create(
+                produceFile = { appCtx.preferencesDataStoreFile("loopcast_prefs") }
+            )
+        }
+    }
+}
 
 data class TermuxProfileConfig(
     val workDir: String = "/data/data/com.termux/files/home/loopcast",
@@ -186,12 +200,14 @@ class StudioPreferences(private val context: Context) {
         )
     }
 
-    val settingsFlow: Flow<StudioSettings> = context.studioDataStore.data.map { prefs ->
+    private val dataStore: DataStore<Preferences> = getOrCreateStudioDataStore(context)
+
+    val settingsFlow: Flow<StudioSettings> = dataStore.data.map { prefs ->
         readFromPreferences(prefs)
     }
 
     suspend fun updateSettings(transform: (StudioSettings) -> StudioSettings) {
-        context.studioDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = readFromPreferences(prefs)
             val next = transform(current)
             prefs[Keys.SETUP_COMPLETED] = next.setupCompleted

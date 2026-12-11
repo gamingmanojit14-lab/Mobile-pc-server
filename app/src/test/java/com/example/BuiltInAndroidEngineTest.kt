@@ -93,6 +93,11 @@ class BuiltInAndroidEngineTest {
         val serverThread = thread {
             serverSocket.use { srv ->
                 srv.accept().use { client ->
+                    val reader = java.io.BufferedReader(java.io.InputStreamReader(client.getInputStream()))
+                    while (true) {
+                        val h = reader.readLine() ?: break
+                        if (h.isEmpty()) break
+                    }
                     val out = client.getOutputStream()
                     val header = "HTTP/1.1 200 OK\r\n" +
                         "Content-Type: video/mp4\r\n" +
@@ -101,6 +106,7 @@ class BuiltInAndroidEngineTest {
                     out.write(header.toByteArray())
                     out.write(payload)
                     out.flush()
+                    runCatching { client.shutdownOutput() }
                 }
             }
         }

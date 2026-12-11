@@ -88,22 +88,15 @@ import com.example.model.OperatingMode
 import com.example.ui.components.StatusLedBadge
 import com.example.ui.components.StudioBannerHost
 import com.example.ui.components.StudioDestination
+import com.example.ui.components.WorkspaceGroup
 import com.example.ui.screens.AudioMixerScreen
-import com.example.ui.screens.BroadcastStudioScreen
-import com.example.ui.screens.ConverterScreen
 import com.example.ui.screens.DashboardScreen
-import com.example.ui.screens.DownloaderScreen
-import com.example.ui.screens.EngineManagerScreen
-import com.example.ui.screens.HistoryScreen
-import com.example.ui.screens.LiveStreamingScreen
-import com.example.ui.screens.PersonalMediaLibraryScreen
-import com.example.ui.screens.PlaylistLibraryScreen
-import com.example.ui.screens.ProcessingEnvironmentScreen
-import com.example.ui.screens.RecordingScreen
-import com.example.ui.screens.RemotePcScreen
-import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.DownloaderWorkspaceScreen
+import com.example.ui.screens.EngineWorkspaceScreen
+import com.example.ui.screens.MediaToolsWorkspaceScreen
+import com.example.ui.screens.SettingsWorkspaceScreen
 import com.example.ui.screens.SetupWizardScreen
-import com.example.ui.screens.TaskManagerScreen
+import com.example.ui.screens.StreamingWorkspaceScreen
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.theme.BroadcastCrimson
 import com.example.ui.theme.ElectricCyan
@@ -111,6 +104,8 @@ import com.example.ui.theme.LoopCastStudioTheme
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.viewmodel.StudioViewModel
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -376,6 +371,7 @@ private fun LoopCastStudioRootContent(
     val mobileTelemetry by viewModel.mobileTelemetry.collectAsStateWithLifecycle()
     val builtInTelemetry by viewModel.builtInTelemetry.collectAsStateWithLifecycle()
     val pcTelemetry by viewModel.pcTelemetry.collectAsStateWithLifecycle()
+    val composerMetrics by viewModel.ecosystem.composerMetrics.collectAsStateWithLifecycle()
     val pendingModeSwitch by viewModel.pendingModeSwitch.collectAsStateWithLifecycle()
     val activePlayerDownloadId by viewModel.activePlayerDownloadId.collectAsStateWithLifecycle()
     val downloadHistory by viewModel.downloadHistory.collectAsStateWithLifecycle()
@@ -459,6 +455,7 @@ private fun LoopCastStudioRootContent(
     val currentDest = StudioDestination.entries.firstOrNull { it.route == currentRoute } ?: StudioDestination.DASHBOARD
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    var requestedSubTab by remember { mutableStateOf<Pair<StudioDestination, String>?>(null) }
 
     LaunchedEffect(
         currentRoute,
@@ -474,13 +471,16 @@ private fun LoopCastStudioRootContent(
         }
     }
 
-    val isLive = mobileTelemetry.isLive || builtInTelemetry.isLive || pcTelemetry.isLive
+    val isLive = mobileTelemetry.isLive || builtInTelemetry.isLive || pcTelemetry.isLive || composerMetrics.isLiveBroadcasting
     val modeBadgeColor = when (settings.operatingMode) {
         OperatingMode.MOBILE_ONLY -> SignalAmber
         OperatingMode.BUILT_IN_ANDROID -> StudioEmerald
         OperatingMode.MOBILE_PLUS_PC -> ElectricCyan
     }
-    val navigateTo: (StudioDestination) -> Unit = { dest ->
+    val navigateTo: (StudioDestination, String?) -> Unit = { dest, subTab ->
+        if (subTab != null) {
+            requestedSubTab = dest to subTab
+        }
         navController.navigate(dest.route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
@@ -498,28 +498,57 @@ private fun LoopCastStudioRootContent(
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 12.dp)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text("LoopCast Studio", style = MaterialTheme.typography.headlineSmall)
-                        Spacer(Modifier.height(4.dp))
                         StatusLedBadge(
                             label = settings.operatingMode.label,
                             color = modeBadgeColor
                         )
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    StudioDestination.entries.forEach { dest ->
-                        NavigationDrawerItem(
-                            label = { Text(dest.label) },
-                            selected = currentRoute == dest.route,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                navigateTo(dest)
-                            },
-                            icon = { Icon(dest.icon, contentDescription = dest.label) },
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp, vertical = 2.dp)
-                                .testTag("drawer_nav_${dest.route}")
+
+                    WorkspaceGroup.entries.forEachIndexed { groupIdx, group ->
+                        val items = StudioDestination.entries.filter { it.group == group }
+                        if (groupIdx > 0) {
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Text(
+                            text = group.title.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
                         )
+                        items.forEach { dest ->
+                            NavigationDrawerItem(
+                                label = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(dest.label, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = dest.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                selected = currentRoute == dest.route,
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    navigateTo(dest, null)
+                                },
+                                icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                badge = if (dest == StudioDestination.LIVE_STREAMING && isLive) {
+                                    { StatusLedBadge(label = "LIVE", color = BroadcastCrimson) }
+                                } else null,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                                    .testTag("drawer_nav_${dest.route}")
+                            )
+                        }
                     }
                 }
             }
@@ -537,9 +566,20 @@ private fun LoopCastStudioRootContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(currentDest.label, style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    text = currentDest.label,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 if (isLive) {
-                                    StatusLedBadge(label = "LIVE", color = BroadcastCrimson)
+                                    StatusLedBadge(
+                                        label = "LIVE",
+                                        color = BroadcastCrimson,
+                                        modifier = Modifier
+                                            .clickable { navigateTo(StudioDestination.LIVE_STREAMING, "broadcast") }
+                                            .testTag("topbar_live_badge")
+                                    )
                                 }
                             }
                         },
@@ -555,7 +595,9 @@ private fun LoopCastStudioRootContent(
                             StatusLedBadge(
                                 label = settings.operatingMode.shortLabel,
                                 color = modeBadgeColor,
-                                modifier = Modifier.padding(end = 12.dp)
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .clickable { navigateTo(StudioDestination.PROCESSING_ENV, "modes") }
                             )
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -569,9 +611,9 @@ private fun LoopCastStudioRootContent(
                             StudioDestination.entries.filter { it.showInBottomBar }.forEach { dest ->
                                 NavigationBarItem(
                                     selected = currentRoute == dest.route,
-                                    onClick = { navigateTo(dest) },
+                                    onClick = { navigateTo(dest, null) },
                                     icon = { Icon(dest.icon, contentDescription = dest.label) },
-                                    label = { Text(dest.label, maxLines = 1) },
+                                    label = { Text(dest.shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     modifier = Modifier.testTag("bottom_nav_${dest.route}")
                                 )
                             }
@@ -594,9 +636,9 @@ private fun LoopCastStudioRootContent(
                                 StudioDestination.entries.forEach { dest ->
                                     NavigationRailItem(
                                         selected = currentRoute == dest.route,
-                                        onClick = { navigateTo(dest) },
+                                        onClick = { navigateTo(dest, null) },
                                         icon = { Icon(dest.icon, contentDescription = dest.label) },
-                                        label = { Text(dest.label, maxLines = 1) }
+                                        label = { Text(dest.shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     )
                                 }
                             }
@@ -613,54 +655,42 @@ private fun LoopCastStudioRootContent(
                                 composable(StudioDestination.DASHBOARD.route) {
                                     DashboardScreen(viewModel = viewModel, onNavigate = navigateTo)
                                 }
-                                composable(StudioDestination.LIVE_STUDIO.route) {
-                                    BroadcastStudioScreen(viewModel = viewModel)
-                                }
                                 composable(StudioDestination.LIVE_STREAMING.route) {
-                                    LiveStreamingScreen(viewModel = viewModel)
-                                }
-                                composable(StudioDestination.PLAYLIST.route) {
-                                    PlaylistLibraryScreen(viewModel = viewModel)
-                                }
-                                composable(StudioDestination.DOWNLOADER.route) {
-                                    DownloaderScreen(
+                                    StreamingWorkspaceScreen(
                                         viewModel = viewModel,
-                                        onOpenMediaLibrary = { navigateTo(StudioDestination.MEDIA_LIBRARY) }
-                                    )
-                                }
-                                composable(StudioDestination.MEDIA_LIBRARY.route) {
-                                    PersonalMediaLibraryScreen(
-                                        viewModel = viewModel,
-                                        onOpenDownloader = { navigateTo(StudioDestination.DOWNLOADER) }
+                                        requestedSubTab = requestedSubTab?.takeIf { it.first == StudioDestination.LIVE_STREAMING }?.second,
+                                        onSubTabConsumed = { requestedSubTab = null }
                                     )
                                 }
                                 composable(StudioDestination.AUDIO_MIXER.route) {
                                     AudioMixerScreen(viewModel = viewModel)
                                 }
+                                composable(StudioDestination.DOWNLOADER.route) {
+                                    DownloaderWorkspaceScreen(
+                                        viewModel = viewModel,
+                                        requestedSubTab = requestedSubTab?.takeIf { it.first == StudioDestination.DOWNLOADER }?.second,
+                                        onSubTabConsumed = { requestedSubTab = null }
+                                    )
+                                }
                                 composable(StudioDestination.CONVERTER.route) {
-                                    ConverterScreen(viewModel = viewModel)
-                                }
-                                composable(StudioDestination.RECORDING.route) {
-                                    RecordingScreen(viewModel = viewModel)
-                                }
-                                composable(StudioDestination.TASK_MANAGER.route) {
-                                    TaskManagerScreen(viewModel = viewModel)
-                                }
-                                composable(StudioDestination.REMOTE_PC.route) {
-                                    RemotePcScreen(viewModel = viewModel)
+                                    MediaToolsWorkspaceScreen(
+                                        viewModel = viewModel,
+                                        requestedSubTab = requestedSubTab?.takeIf { it.first == StudioDestination.CONVERTER }?.second,
+                                        onSubTabConsumed = { requestedSubTab = null }
+                                    )
                                 }
                                 composable(StudioDestination.PROCESSING_ENV.route) {
-                                    ProcessingEnvironmentScreen(viewModel = viewModel)
-                                }
-                                composable(StudioDestination.ENGINE_MANAGER.route) {
-                                    EngineManagerScreen(viewModel = viewModel)
-                                }
-                                composable(StudioDestination.HISTORY.route) {
-                                    HistoryScreen(viewModel = viewModel)
+                                    EngineWorkspaceScreen(
+                                        viewModel = viewModel,
+                                        requestedSubTab = requestedSubTab?.takeIf { it.first == StudioDestination.PROCESSING_ENV }?.second,
+                                        onSubTabConsumed = { requestedSubTab = null }
+                                    )
                                 }
                                 composable(StudioDestination.SETTINGS.route) {
-                                    SettingsScreen(
+                                    SettingsWorkspaceScreen(
                                         viewModel = viewModel,
+                                        requestedSubTab = requestedSubTab?.takeIf { it.first == StudioDestination.SETTINGS }?.second,
+                                        onSubTabConsumed = { requestedSubTab = null },
                                         onOpenSetupWizard = { forceShowWizard = true }
                                     )
                                 }

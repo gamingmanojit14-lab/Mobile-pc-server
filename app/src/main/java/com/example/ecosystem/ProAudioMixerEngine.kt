@@ -357,17 +357,26 @@ class ProAudioMixerEngine(
         val recordingAcc = DoubleArray(frameLen)
 
         val dspCfg = _micDspConfig.value
+        val snapshot = _channels.value
+
+        // Process microphone channels first so speech detection & DSP state update
+        // BEFORE computing audio ducking gain for game/video channels (independent of list order).
+        val processedMicFrames = HashMap<String, ShortArray>()
+        for (ch in snapshot) {
+            if (!ch.type.isMicrophone) continue
+            val raw = channelInputs[ch.channelId] ?: continue
+            processedMicFrames[ch.channelId] = dspProcessor.processMicPcm(raw, sampleRate, dspCfg)
+        }
+
         val duckTarget = if (dspCfg.audioDuckingEnabled && dspProcessor.isMicSpeechActive) {
             AudioDspProcessor.dbToLinear(dspCfg.duckingReductionDb.coerceIn(-24f, 0f))
         } else 1.0f
         duckingGainCurrent += 0.2f * (duckTarget - duckingGainCurrent)
 
-        val snapshot = _channels.value
         for (ch in snapshot) {
             val raw = channelInputs[ch.channelId] ?: continue
             val samples = if (ch.type.isMicrophone) {
-                // Ensure external/wireless mic sources also obey mic DSP when passed directly
-                dspProcessor.processMicPcm(raw, sampleRate, dspCfg)
+                processedMicFrames[ch.channelId] ?: raw
             } else {
                 raw
             }

@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.util.WeakHashMap
 
 @Database(
     entities = [
@@ -34,8 +35,7 @@ abstract class LoopCastDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
 
     companion object {
-        @Volatile
-        private var INSTANCE: LoopCastDatabase? = null
+        private val instances = WeakHashMap<Context, LoopCastDatabase>()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -53,16 +53,18 @@ abstract class LoopCastDatabase : RoomDatabase() {
         }
 
         fun getInstance(context: Context): LoopCastDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    LoopCastDatabase::class.java,
-                    "loopcast_studio.db"
-                )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration(dropAllTables = false)
-                    .build()
-                    .also { INSTANCE = it }
+            val appCtx = context.applicationContext ?: context
+            return synchronized(this) {
+                instances.getOrPut(appCtx) {
+                    Room.databaseBuilder(
+                        appCtx,
+                        LoopCastDatabase::class.java,
+                        "loopcast_studio.db"
+                    )
+                        .addMigrations(MIGRATION_1_2)
+                        .fallbackToDestructiveMigration(dropAllTables = false)
+                        .build()
+                }
             }
         }
     }

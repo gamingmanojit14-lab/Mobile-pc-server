@@ -59,6 +59,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -445,6 +446,7 @@ class EcosystemCoreTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `live broadcast scene compositor renders full, pip, side-by-side, and game-facecam layouts`() {
         val prog = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
         val sec = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
@@ -488,8 +490,8 @@ class EcosystemCoreTest {
             outWidth = 640,
             outHeight = 360
         )
-        // Top-left is game (blue); bottom-right region inside facecam overlay is red
-        assertEquals(Color.BLUE, gameFacecam.getPixel(40, 40))
+        // Left side below watermark is game (blue); bottom-right region inside facecam overlay is red
+        assertEquals(Color.BLUE, gameFacecam.getPixel(40, 120))
         assertEquals(Color.RED, gameFacecam.getPixel(560, 310))
     }
 

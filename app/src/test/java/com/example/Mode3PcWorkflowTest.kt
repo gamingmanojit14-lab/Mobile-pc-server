@@ -8,11 +8,14 @@ import com.example.engine.PcInstallerHttpServer
 import com.example.engine.RemotePcEngine
 import com.example.model.PairApprovalState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,8 +113,11 @@ class Mode3PcWorkflowTest {
         assertEquals(2500000L, parsed.speedBytesPerSec)
         assertEquals(2L, parsed.etaSeconds)
 
+        val emittedDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(3000) { engine.downloadEvents.first() }
+        }
         engine.handleWsEvent(wsPayload)
-        val emitted = engine.downloadEvents.first()
+        val emitted = emittedDeferred.await()
         assertEquals("dl_pc_99", emitted.taskId)
         assertEquals("downloads/video.mp4", emitted.relativePath)
     }
@@ -124,60 +130,72 @@ class Mode3PcWorkflowTest {
         val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         val port = serverSocket.localPort
         var statusCallCount = 0
-        val serverThread = thread {
-            serverSocket.use { srv ->
-                repeat(3) {
-                    srv.accept().use { client ->
-                        val reader = BufferedReader(InputStreamReader(client.getInputStream()))
-                        val reqLine = reader.readLine().orEmpty()
-                        var contentLength = 0
-                        while (true) {
-                            val h = reader.readLine() ?: break
-                            if (h.isEmpty()) break
-                            if (h.lowercase().startsWith("content-length:")) {
-                                contentLength = h.substringAfter(":").trim().toIntOrNull() ?: 0
-                            }
-                        }
-                        if (contentLength > 0) {
-                            val buf = CharArray(contentLength)
-                            reader.read(buf, 0, contentLength)
-                        }
-                        val jsonBody = when {
-                            reqLine.contains("/api/v1/auth/pair/status/") -> {
-                                statusCallCount++
-                                if (statusCallCount == 1) {
-                                    """{"request_id":"req_abc","status":"PENDING_APPROVAL","message":"Waiting for PC approval"}"""
-                                } else {
-                                    """{"request_id":"req_abc","status":"APPROVED","token":"pc_tok_999","pc_id":"pc_1","hostname":"StudioPC","port":$port,"message":"Approved by StudioPC"}"""
+        val serverThread = thread(isDaemon = true) {
+            runCatching {
+                serverSocket.use { srv ->
+                    repeat(3) {
+                        srv.accept().use { client ->
+                            val reader = BufferedReader(InputStreamReader(client.getInputStream()))
+                            val reqLine = reader.readLine().orEmpty()
+                            var contentLength = 0
+                            while (true) {
+                                val h = reader.readLine() ?: break
+                                if (h.isEmpty()) break
+                                if (h.lowercase().startsWith("content-length:")) {
+                                    contentLength = h.substringAfter(":").trim().toIntOrNull() ?: 0
                                 }
                             }
-                            reqLine.contains("/api/v1/auth/pair") -> {
-                                """{"token":"","pc_id":"pc_1","hostname":"StudioPC","port":$port,"status":"PENDING_APPROVAL","request_id":"req_abc","message":"Approve on PC dashboard"}"""
+                            if (contentLength > 0) {
+                                val buf = CharArray(contentLength)
+                                var totalRead = 0
+                                while (totalRead < contentLength) {
+                                    val n = reader.read(buf, totalRead, contentLength - totalRead)
+                                    if (n <= 0) break
+                                    totalRead += n
+                                }
                             }
-                            else -> """{"detail":"not found"}"""
-                        }
-                        val payload = jsonBody.toByteArray(Charsets.UTF_8)
-                        val resp = "HTTP/1.1 200 OK\r\n" +
-                            "Content-Type: application/json\r\n" +
-                            "Content-Length: ${payload.size}\r\n" +
-                            "Connection: close\r\n\r\n"
-                        client.getOutputStream().apply {
-                            write(resp.toByteArray())
-                            write(payload)
-                            flush()
+                            val jsonBody = when {
+                                reqLine.contains("/api/v1/auth/pair/status/") -> {
+                                    statusCallCount++
+                                    if (statusCallCount == 1) {
+                                        """{"request_id":"req_abc","status":"PENDING_APPROVAL","message":"Waiting for PC approval"}"""
+                                    } else {
+                                        """{"request_id":"req_abc","status":"APPROVED","token":"pc_tok_999","pc_id":"pc_1","hostname":"StudioPC","port":$port,"message":"Approved by StudioPC"}"""
+                                    }
+                                }
+                                reqLine.contains("/api/v1/auth/pair") -> {
+                                    """{"token":"","pc_id":"pc_1","hostname":"StudioPC","port":$port,"status":"PENDING_APPROVAL","request_id":"req_abc","message":"Approve on PC dashboard"}"""
+                                }
+                                else -> """{"detail":"not found"}"""
+                            }
+                            val payload = jsonBody.toByteArray(Charsets.UTF_8)
+                            val resp = "HTTP/1.1 200 OK\r\n" +
+                                "Content-Type: application/json\r\n" +
+                                "Content-Length: ${payload.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            client.getOutputStream().apply {
+                                write(resp.toByteArray())
+                                write(payload)
+                                flush()
+                            }
+                            runCatching { client.shutdownOutput() }
                         }
                     }
                 }
             }
         }
 
-        val res = engine.pairWithPc(
-            host = "127.0.0.1",
-            port = port,
-            useTls = false,
-            pairingCode = "654321",
-            deviceId = "dev_test_1"
-        )
+        val res = try {
+            engine.pairWithPc(
+                host = "127.0.0.1",
+                port = port,
+                useTls = false,
+                pairingCode = "654321",
+                deviceId = "dev_test_1"
+            )
+        } finally {
+            runCatching { serverSocket.close() }
+        }
         serverThread.join(10_000)
 
         assertTrue("Expected approved pair result but got $res", res is EngineResult.Success)
