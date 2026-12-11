@@ -371,14 +371,14 @@ class StudioEcosystemManager(
         }
     }
 
-    fun startWirelessCameraServer(scope: CoroutineScope, useTls: Boolean = true) {
+    fun startWirelessCameraServer(scope: CoroutineScope, useTls: Boolean = false) {
         if (isPcRemoteControllerOnly()) {
             onStatusBanner("In Only PC Mode, wireless cameras pair directly with the PC Server.", false)
             return
         }
         val st = wirelessCameraServer.start(scope, currentMode, useTls = useTls)
         if (st.running) {
-            onStatusBanner("Wireless Camera Server live at ${st.joinUrl} (PIN: ${st.pin})", false)
+            onStatusBanner("Wireless Camera HTTP Server live at ${st.joinUrl} (PIN: ${st.pin})", false)
         } else {
             onStatusBanner(st.lastError ?: "Failed to start wireless camera server.", true)
         }

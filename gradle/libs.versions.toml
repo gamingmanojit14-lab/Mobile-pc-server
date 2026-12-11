@@ -42,6 +42,7 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 workRuntimeKtx = "2.10.0"
 media3 = "1.6.1"
+zxingCore = "3.5.3"
 
 
 [libraries]
@@ -102,6 +103,7 @@ androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.re
 androidx-media3-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3" }
 androidx-media3-effect = { group = "androidx.media3", name = "media3-effect", version.ref = "media3" }
 androidx-media3-muxer = { group = "androidx.media3", name = "media3-muxer", version.ref = "media3" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 
 
 [plugins]

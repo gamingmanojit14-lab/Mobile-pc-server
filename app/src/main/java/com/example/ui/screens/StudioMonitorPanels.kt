@@ -1,11 +1,15 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.Toast
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,12 +27,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -36,16 +43,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -59,6 +76,7 @@ import com.example.ecosystem.WirelessApprovalState
 import com.example.ecosystem.WirelessCameraJoinRequest
 import com.example.ecosystem.WirelessCameraServerStatus
 import com.example.ecosystem.WirelessCameraSession
+import com.example.ui.components.QrCodeGenerator
 import com.example.ui.components.StatusLedBadge
 import com.example.ui.components.StudioExpandableSection
 import com.example.ui.components.StudioPanelCard
@@ -408,33 +426,202 @@ fun WirelessCameraHubPanel(
         }
 
         if (serverStatus.running) {
+            val context = LocalContext.current
+            val clipboard = LocalClipboardManager.current
+            var showFullQrDialog by remember { mutableStateOf(false) }
+
+            val qrTargetUrl = serverStatus.joinUrl.ifBlank { serverStatus.qrUri }
+            val localhostUrl = "http://localhost:${serverStatus.port}/join?pin=${serverStatus.pin}"
+            val qrBitmap = remember(qrTargetUrl) {
+                QrCodeGenerator.generateBitmap(qrTargetUrl, sizePx = 560)
+            }
+
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, StudioEmerald.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Invite PIN: ${serverStatus.pin}",
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
-                        color = ElectricCyan
-                    )
-                    Text(
-                        text = "Open in phone browser: ${serverStatus.joinUrl}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.QrCode2, contentDescription = "QR Pairing URI", tint = StudioEmerald, modifier = Modifier.size(18.dp))
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Invite PIN: ${serverStatus.pin}",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ElectricCyan
+                            )
+                            Text(
+                                text = "HTTP Server Running • Port ${serverStatus.port}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioEmerald
+                            )
+                        }
+                        StatusLedBadge(label = "HTTP LIVE", color = StudioEmerald)
+                    }
+
+                    // Immediate scannable QR Code (tap to enlarge full-screen)
+                    if (qrBitmap != null) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White,
+                            border = BorderStroke(2.dp, ElectricCyan.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .size(216.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { showFullQrDialog = true }
+                                .testTag("wireless_qr_image")
+                        ) {
+                            Image(
+                                bitmap = qrBitmap.asImageBitmap(),
+                                contentDescription = "Scan QR code to open Wireless Camera HTTP Server",
+                                contentScale = ContentScale.Fit,
+                                filterQuality = FilterQuality.None,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp)
+                            )
+                        }
                         Text(
-                            text = serverStatus.qrUri,
+                            text = "Scan with another phone's camera or tap QR to enlarge",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            textAlign = TextAlign.Center
                         )
                     }
+
+                    // Direct Wi-Fi / Hotspot HTTP Link + Localhost Link
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Wi-Fi / Hotspot URL:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = qrTargetUrl,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Localhost (this phone): $localhostUrl",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = ElectricCyan
+                        )
+                    }
+
+                    // Action Buttons: Enlarge QR, Copy Link, Open Localhost in Browser
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showFullQrDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("wireless_open_qr_button")
+                        ) {
+                            Icon(Icons.Default.QrCode2, contentDescription = "Enlarge QR", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Big QR", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(qrTargetUrl))
+                                Toast.makeText(context, "HTTP link copied", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("wireless_copy_url_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Link", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy", maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(localhostUrl)))
+                                }.onFailure {
+                                    Toast.makeText(context, "Open $localhostUrl in your browser", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1.1f).height(48.dp).testTag("wireless_open_localhost_button")
+                        ) {
+                            Icon(Icons.Default.OpenInBrowser, contentDescription = "Open Localhost", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Open", maxLines = 1)
+                        }
+                    }
                 }
+            }
+
+            if (showFullQrDialog && qrBitmap != null) {
+                AlertDialog(
+                    onDismissRequest = { showFullQrDialog = false },
+                    title = {
+                        Text("Scan Wireless Camera QR", style = MaterialTheme.typography.titleLarge)
+                    },
+                    text = {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.White,
+                                modifier = Modifier.size(260.dp)
+                            ) {
+                                Image(
+                                    bitmap = qrBitmap.asImageBitmap(),
+                                    contentDescription = "Large scannable QR code",
+                                    contentScale = ContentScale.Fit,
+                                    filterQuality = FilterQuality.None,
+                                    modifier = Modifier.fillMaxSize().padding(12.dp)
+                                )
+                            }
+                            Text(
+                                text = "PIN: ${serverStatus.pin}",
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ElectricCyan
+                            )
+                            Text(
+                                text = qrTargetUrl,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(onClick = { showFullQrDialog = false }) {
+                            Text("Done")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(qrTargetUrl))
+                            Toast.makeText(context, "HTTP link copied", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Text("Copy URL")
+                        }
+                    }
+                )
             }
         }
 

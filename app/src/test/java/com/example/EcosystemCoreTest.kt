@@ -572,4 +572,98 @@ class EcosystemCoreTest {
             assertEquals("Mismatch at NV21 byte $i", expected[i], nv21[i])
         }
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `qr code generator builds scannable black-and-white bitmap and wireless HTTP server serves localhost join and frame upload`() = runBlocking {
+        val bus = EcosystemEventBus()
+        val registry = UnifiedInputRegistry(bus)
+        val receivedFrames = AtomicInteger(0)
+        val server = WirelessCameraServer(
+            inputRegistry = registry,
+            eventBus = bus,
+            onVideoFrame = { _, bmp -> if (bmp.width > 0 && bmp.height > 0) receivedFrames.incrementAndGet() },
+            onAudioPcm = { _, _ -> }
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            // Default start() opens real HTTP server (useTls = false) on wildcard port
+            val st = server.start(scope, OperatingMode.BUILT_IN_ANDROID, preferredPort = 0)
+            assertTrue(st.running)
+            assertFalse(st.tlsEnabled)
+            assertTrue("Expected direct http:// URL in joinUrl", st.joinUrl.startsWith("http://"))
+            assertEquals("QR URI should directly encode joinUrl for instant phone camera scanning", st.joinUrl, st.qrUri)
+
+            // Verify real QR bitmap contains both black and white modules
+            val qrBmp = com.example.ui.components.QrCodeGenerator.generateBitmap(st.qrUri, sizePx = 256)
+            assertNotNull(qrBmp)
+            assertEquals(256, qrBmp!!.width)
+            var hasBlack = false
+            var hasWhite = false
+            for (y in 0 until qrBmp.height step 4) {
+                for (x in 0 until qrBmp.width step 4) {
+                    when (qrBmp.getPixel(x, y)) {
+                        Color.BLACK -> hasBlack = true
+                        Color.WHITE -> hasWhite = true
+                    }
+                }
+            }
+            assertTrue("QR code must render black finder/data modules", hasBlack)
+            assertTrue("QR code must render white background/quiet-zone modules", hasWhite)
+
+            // Verify localhost HTTP /health and /join respond 200 OK
+            val client = OkHttpClient()
+            val healthResp = client.newCall(
+                Request.Builder().url("http://127.0.0.1:${st.port}/health").get().build()
+            ).execute()
+            assertEquals(200, healthResp.code)
+            val healthBody = healthResp.body?.string().orEmpty()
+            assertTrue(healthBody.contains("\"scheme\":\"http\""))
+            healthResp.close()
+
+            val joinPageResp = client.newCall(
+                Request.Builder().url("http://127.0.0.1:${st.port}/join?pin=${st.pin}").get().build()
+            ).execute()
+            assertEquals(200, joinPageResp.code)
+            val html = joinPageResp.body?.string().orEmpty()
+            assertTrue(html.contains(st.pin))
+            assertTrue(html.contains("LoopCast Wireless Camera"))
+            joinPageResp.close()
+
+            // Pair via HTTP, approve on host, and upload JPEG frame directly over HTTP POST /api/cam/frame
+            val reqJson = """{"pin":"${st.pin}","deviceName":"HTTP Guest Phone","cameraFacing":"environment","resolution":"640x360","micEnabled":false}"""
+            val pairResp = client.newCall(
+                Request.Builder()
+                    .url("http://127.0.0.1:${st.port}/api/cam/join-request")
+                    .post(reqJson.toRequestBody("application/json".toMediaType()))
+                    .build()
+            ).execute()
+            val reqId = JSONObject(pairResp.body!!.string()).getString("requestId")
+            pairResp.close()
+
+            assertTrue(server.approveJoinRequest(reqId))
+            val statusResp = client.newCall(
+                Request.Builder().url("http://127.0.0.1:${st.port}/api/cam/join-status?requestId=$reqId").get().build()
+            ).execute()
+            val token = JSONObject(statusResp.body!!.string()).getString("token")
+            statusResp.close()
+
+            val sampleBmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+            val jpegOut = ByteArrayOutputStream()
+            sampleBmp.compress(Bitmap.CompressFormat.JPEG, 80, jpegOut)
+
+            val frameResp = client.newCall(
+                Request.Builder()
+                    .url("http://127.0.0.1:${st.port}/api/cam/frame?token=$token")
+                    .post(jpegOut.toByteArray().toRequestBody("image/jpeg".toMediaType()))
+                    .build()
+            ).execute()
+            assertEquals(200, frameResp.code)
+            frameResp.close()
+            assertEquals(1, receivedFrames.get())
+        } finally {
+            server.stop()
+            scope.cancel()
+        }
+    }
 }

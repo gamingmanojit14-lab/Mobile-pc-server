@@ -81,7 +81,7 @@ class WirelessCameraServer(
         scope: CoroutineScope,
         hostMode: OperatingMode,
         preferredPort: Int = DEFAULT_PORT,
-        useTls: Boolean = true,
+        useTls: Boolean = false,
         bindHostOverride: String? = null
     ): WirelessCameraServerStatus {
         if (hostMode == OperatingMode.MOBILE_PLUS_PC) {
@@ -95,27 +95,38 @@ class WirelessCameraServer(
         }
         if (isRunning && serverSocket != null) return _status.value
 
-        val bindIp = bindHostOverride?.takeIf { InputValidator.isPrivateLanHost(it) }
+        val advertisedIp = bindHostOverride?.takeIf { InputValidator.isPrivateLanHost(it) }
             ?: LanMediaServer.findLocalLanIpv4()
             ?: "127.0.0.1"
         val pin = generateSixDigitPin()
 
+        // Bind wildcard 0.0.0.0 when no explicit host override is given so BOTH
+        // http://localhost:<port> (this phone) AND http://<LAN_IP>:<port> (other phones) work!
+        val bindAddress: InetAddress? = bindHostOverride?.takeIf { InputValidator.isPrivateLanHost(it) }
+            ?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
+
         val socket: ServerSocket? = if (useTls) {
             runCatching {
-                val tls = LocalSelfSignedTls.createForLanHost(bindIp)
+                val tls = LocalSelfSignedTls.createForLanHost(advertisedIp)
                 val srv = runCatching {
-                    tls.serverSocketFactory.createServerSocket(preferredPort, 16, InetAddress.getByName(bindIp))
+                    if (bindAddress != null) tls.serverSocketFactory.createServerSocket(preferredPort, 16, bindAddress)
+                    else tls.serverSocketFactory.createServerSocket(preferredPort, 16)
                 }.getOrElse {
-                    tls.serverSocketFactory.createServerSocket(0, 16, InetAddress.getByName(bindIp))
+                    if (bindAddress != null) tls.serverSocketFactory.createServerSocket(0, 16, bindAddress)
+                    else tls.serverSocketFactory.createServerSocket(0, 16)
                 }
                 (srv as? SSLServerSocket)?.useClientMode = false
                 srv
             }.getOrNull()
         } else {
             runCatching {
-                ServerSocket(preferredPort, 16, InetAddress.getByName(bindIp))
+                if (bindAddress != null) ServerSocket(preferredPort, 16, bindAddress)
+                else ServerSocket(preferredPort, 16)
             }.getOrElse {
-                runCatching { ServerSocket(0, 16, InetAddress.getByName(bindIp)) }.getOrNull()
+                runCatching {
+                    if (bindAddress != null) ServerSocket(0, 16, bindAddress)
+                    else ServerSocket(0, 16)
+                }.getOrNull()
             }
         }
 
@@ -124,7 +135,7 @@ class WirelessCameraServer(
                 running = false,
                 tlsEnabled = useTls,
                 hostMode = hostMode,
-                lastError = "Failed to bind wireless camera server on $bindIp."
+                lastError = "Failed to bind wireless camera server on $advertisedIp."
             )
             _status.value = errStatus
             return errStatus
@@ -134,14 +145,15 @@ class WirelessCameraServer(
         isRunning = true
         val actualPort = socket.localPort
         val scheme = if (useTls) "https" else "http"
-        val joinUrl = "$scheme://$bindIp:$actualPort/join?pin=$pin"
-        val qrUri = "loopcast://cam-join?url=${Uri.encode(joinUrl)}&pin=$pin"
+        val joinUrl = "$scheme://$advertisedIp:$actualPort/join?pin=$pin"
+        // Encode direct HTTP join URL in QR code so ANY phone's camera or QR scanner opens it immediately
+        val qrUri = joinUrl
 
         val nextStatus = WirelessCameraServerStatus(
             running = true,
             tlsEnabled = useTls,
             hostMode = hostMode,
-            bindIp = bindIp,
+            bindIp = advertisedIp,
             port = actualPort,
             pin = pin,
             joinUrl = joinUrl,
@@ -151,7 +163,7 @@ class WirelessCameraServer(
             lastError = null
         )
         _status.value = nextStatus
-        eventBus.log("WirelessCamHub", "INFO", "Wireless camera server listening at $joinUrl (PIN: $pin)")
+        eventBus.log("WirelessCamHub", "INFO", "Wireless camera HTTP server listening at $joinUrl (localhost:$actualPort, PIN: $pin)")
 
         acceptJob = scope.launch(Dispatchers.IO) {
             while (isActive && isRunning) {
@@ -284,10 +296,14 @@ class WirelessCameraServer(
                 return
             }
 
-            val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 256 * 1024) ?: 0
+            val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 2 * 1024 * 1024) ?: 0
             val bodyBytes = if (contentLength > 0) readExactBytes(bis, contentLength) else ByteArray(0)
 
             when {
+                method == "GET" && path == "/health" -> {
+                    val healthJson = """{"ok":true,"running":true,"scheme":"${if (_status.value.tlsEnabled) "https" else "http"}","port":${_status.value.port}}"""
+                    writeHttp(out, 200, "OK", "application/json", healthJson.toByteArray(Charsets.UTF_8))
+                }
                 method == "GET" && (path == "/" || path == "/join") -> {
                     val prefillPin = uri.getQueryParameter("pin").orEmpty().take(6)
                     val html = renderJoinPageHtml(prefillPin, _status.value.tlsEnabled)
@@ -299,6 +315,12 @@ class WirelessCameraServer(
                 method == "GET" && path == "/api/cam/join-status" -> {
                     val reqId = uri.getQueryParameter("requestId").orEmpty()
                     handleJoinStatus(reqId, out)
+                }
+                method == "POST" && path == "/api/cam/frame" -> {
+                    val token = uri.getQueryParameter("token")
+                        ?: headers["authorization"]?.removePrefix("Bearer ")?.trim()
+                        ?: ""
+                    handleHttpFrameUpload(token, bodyBytes, out)
                 }
                 method == "POST" && path == "/api/cam/disconnect" -> {
                     val json = runCatching { JSONObject(String(bodyBytes, Charsets.UTF_8)) }.getOrNull()
@@ -374,6 +396,74 @@ class WirelessCameraServer(
             }
         }.toString()
         writeHttp(out, 200, "OK", "application/json", resp.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun handleHttpFrameUpload(token: String, jpegBytes: ByteArray, out: OutputStream) {
+        val rec = tokenToClient[token]
+        if (rec == null) {
+            writeHttp(out, 401, "Unauthorized", "application/json", """{"ok":false,"message":"Invalid session token"}""".toByteArray())
+            return
+        }
+        if (jpegBytes.isEmpty()) {
+            writeHttp(out, 400, "Bad Request", "application/json", """{"ok":false,"message":"Empty frame"}""".toByteArray())
+            return
+        }
+        val bmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+        if (bmp == null) {
+            writeHttp(out, 400, "Bad Request", "application/json", """{"ok":false,"message":"Invalid image data"}""".toByteArray())
+            return
+        }
+        ensureSessionRegistered(rec)
+        onVideoFrame(rec.channelId, bmp)
+        _activeSessions.update { list ->
+            list.map {
+                if (it.clientId == rec.clientId) {
+                    it.copy(framesReceived = it.framesReceived + 1, lastFrameAtMs = System.currentTimeMillis())
+                } else it
+            }
+        }
+        writeHttp(out, 200, "OK", "application/json", """{"ok":true}""".toByteArray())
+    }
+
+    private fun ensureSessionRegistered(rec: IssuedTokenRecord) {
+        if (_activeSessions.value.any { it.clientId == rec.clientId }) return
+        val session = WirelessCameraSession(
+            clientId = rec.clientId,
+            channelId = rec.channelId,
+            deviceName = rec.deviceName,
+            cameraFacing = rec.cameraFacing,
+            resolution = rec.resolution,
+            micEnabled = rec.micEnabled,
+            remoteAddress = rec.remoteAddress,
+            active = true
+        )
+        _activeSessions.update { list -> list.filterNot { it.clientId == rec.clientId } + session }
+        _pendingRequests.update { list -> list.filterNot { it.requestId == rec.requestId } }
+        refreshStatusCounts()
+        inputRegistry.registerOrUpdate(
+            InputSource(
+                sourceId = rec.channelId,
+                name = "Wireless: ${rec.deviceName}",
+                type = InputSourceType.WIRELESS_CAMERA,
+                ownerMode = _status.value.hostMode,
+                connectionStatus = InputConnectionStatus.CONNECTED,
+                videoCapability = VideoCapability(
+                    supportedResolutions = listOf("1280x720", "854x480", "640x360"),
+                    maxFps = 30,
+                    supportsPreview = true,
+                    supportsLiveComposition = true
+                ),
+                audioCapability = if (rec.micEnabled) {
+                    AudioCapability(sampleRates = listOf(48000), channelCount = 1, formatLabel = "PCM 16-bit")
+                } else null,
+                resolution = rec.resolution,
+                fps = 24,
+                audioFormat = if (rec.micEnabled) "48kHz PCM" else "Muted",
+                audioChannels = if (rec.micEnabled) 1 else 0,
+                processingStatus = "Streaming frames over Local HTTP"
+            )
+        )
+        eventBus.emit(EcosystemEvent.WirelessSessionChanged(session, connected = true))
     }
 
     private fun runWebSocketIngestLoop(
@@ -602,24 +692,27 @@ class WirelessCameraServer(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LoopCast Wireless Camera Client</title>
+<title>LoopCast Wireless Camera</title>
 <style>
-  body { background:#0b0f17; color:#f1f5fa; font-family:system-ui,sans-serif; margin:0; padding:16px; }
-  .card { max-width:460px; margin:0 auto; background:#141b29; border:1px solid #263147; border-radius:14px; padding:16px; }
-  h1 { font-size:20px; margin:0 0 8px; color:#00d4ff; }
+  body { background:#0b0f17; color:#f1f5fa; font-family:system-ui,-apple-system,sans-serif; margin:0; padding:16px; }
+  .card { max-width:460px; margin:0 auto; background:#141b29; border:1px solid #263147; border-radius:16px; padding:18px; }
+  h1 { font-size:20px; margin:0 0 6px; color:#00d4ff; }
+  .pill { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#0f2a22; color:#34d399; margin-bottom:10px; }
   label { display:block; font-size:12px; color:#9aa8be; margin:10px 0 4px; }
-  input, select { width:100%; box-sizing:border-box; padding:10px; border-radius:8px; border:1px solid #33415c; background:#0b101b; color:#fff; font-size:15px; }
-  button { width:100%; margin-top:12px; padding:12px; border:none; border-radius:10px; font-weight:700; font-size:15px; cursor:pointer; }
+  input, select { width:100%; box-sizing:border-box; padding:11px; border-radius:10px; border:1px solid #33415c; background:#0b101b; color:#fff; font-size:15px; }
+  button { width:100%; margin-top:12px; padding:13px; border:none; border-radius:12px; font-weight:700; font-size:15px; cursor:pointer; }
   .primary { background:#00d4ff; color:#04101a; }
+  .secondary { background:#1e293b; color:#e2e8f0; border:1px solid #334155; }
   .danger { background:#e11d48; color:#fff; }
-  video { width:100%; border-radius:10px; margin-top:12px; background:#000; aspect-ratio:16/9; object-fit:cover; }
-  .status { margin-top:10px; padding:8px 10px; border-radius:8px; background:#0f172a; font-size:13px; color:#a5f3fc; }
+  video { width:100%; border-radius:12px; margin-top:12px; background:#000; aspect-ratio:16/9; object-fit:cover; }
+  .status { margin-top:10px; padding:10px 12px; border-radius:10px; background:#0f172a; font-size:13px; color:#a5f3fc; line-height:1.4; }
+  .hint { margin-top:10px; padding:10px 12px; border-radius:10px; background:#1e1b0f; border:1px solid #785d1a; font-size:12px; color:#fde68a; display:none; line-height:1.45; }
 </style>
 </head>
 <body>
 <div class="card">
   <h1>LoopCast Wireless Camera</h1>
-  <div style="font-size:12px;color:#94a3b8;">Secure Context: ${if (tls) "HTTPS + WSS" else "Local HTTP + WS"}</div>
+  <div class="pill">${if (tls) "HTTPS + WSS Live" else "Local HTTP + WS Live"}</div>
   <label>6-Digit Pairing PIN</label>
   <input id="pin" maxlength="6" inputmode="numeric" value="$safePin" placeholder="Enter 6-digit PIN">
   <label>Device Name</label>
@@ -636,9 +729,12 @@ class WirelessCameraServer(
     <option value="640x360">360p Low-Latency (640x360)</option>
   </select>
   <label><input id="micToggle" type="checkbox" checked style="width:auto;margin-right:6px;">Send Microphone Audio</label>
-  <button id="joinBtn" class="primary" onclick="requestJoin()">Request to Join Studio</button>
+  <button id="joinBtn" class="primary" onclick="requestJoin()">Connect to LoopCast Studio</button>
+  <button id="snapBtn" class="secondary" style="display:none;" onclick="document.getElementById('camFile').click()">Capture &amp; Send Camera Frame</button>
+  <input id="camFile" type="file" accept="image/*" capture="environment" style="display:none;" onchange="sendCapturedFile(this)">
   <button id="discBtn" class="danger" style="display:none;" onclick="disconnectCam()">Disconnect Camera</button>
-  <div id="status" class="status">Ready to pair</div>
+  <div id="status" class="status">Connected to local server. Tap Connect to pair.</div>
+  <div id="httpHint" class="hint"></div>
   <video id="preview" autoplay playsinline muted></video>
 </div>
 <script>
@@ -646,41 +742,48 @@ let mediaStream = null;
 let ws = null;
 let sessionToken = "";
 let frameTimer = null;
+let liveCameraAvailable = false;
 
 async function requestJoin() {
   const statusEl = document.getElementById('status');
+  const hintEl = document.getElementById('httpHint');
   const pin = document.getElementById('pin').value.trim();
   const deviceName = document.getElementById('devName').value.trim();
   const cameraFacing = document.getElementById('facing').value;
   const resolution = document.getElementById('res').value;
   const micEnabled = document.getElementById('micToggle').checked;
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    statusEl.textContent = "Camera API blocked: open via HTTPS URL & accept local studio cert.";
-    return;
-  }
   const [w, h] = resolution.split('x').map(Number);
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: cameraFacing, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 24 } },
-      audio: micEnabled
-    });
-    document.getElementById('preview').srcObject = mediaStream;
-  } catch (e) {
-    statusEl.textContent = "Camera/Mic error: " + e.message;
-    return;
+
+  liveCameraAvailable = false;
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: cameraFacing, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 24 } },
+        audio: micEnabled
+      });
+      document.getElementById('preview').srcObject = mediaStream;
+      liveCameraAvailable = true;
+      hintEl.style.display = 'none';
+    } catch (e) {
+      statusEl.textContent = "Camera permission note: " + e.message + " — continuing with HTTP pairing...";
+    }
+  } else {
+    hintEl.style.display = 'block';
+    hintEl.innerHTML = 'Your browser restricts live HTTP camera streams on LAN IPs. You can still pair & send frames below, or open <b>chrome://flags/#unsafely-treat-insecure-origin-as-secure</b> and add <b>' + location.origin + '</b> for 24fps live video.';
   }
-  statusEl.textContent = "Submitting PIN & waiting for Main Device Accept...";
+
+  statusEl.textContent = "Submitting PIN & waiting for Main Device Allow...";
   const res = await fetch('/api/cam/join-request', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ pin, deviceName, cameraFacing, resolution, micEnabled })
+    body: JSON.stringify({ pin, deviceName, cameraFacing, resolution, micEnabled: liveCameraAvailable && micEnabled })
   });
   const data = await res.json();
   if (!res.ok || !data.ok) {
     statusEl.textContent = data.message || "Join rejected";
     return;
   }
-  pollApproval(data.requestId, w, h, micEnabled);
+  pollApproval(data.requestId, w, h, liveCameraAvailable && micEnabled);
 }
 
 async function pollApproval(requestId, w, h, micEnabled) {
@@ -691,16 +794,44 @@ async function pollApproval(requestId, w, h, micEnabled) {
     if (st.status === 'APPROVED') {
       clearInterval(timer);
       sessionToken = st.token;
-      statusEl.textContent = "Approved! Streaming live to LoopCast Studio...";
       document.getElementById('joinBtn').style.display = 'none';
       document.getElementById('discBtn').style.display = 'block';
-      startWsStream(st.token, w, h, micEnabled);
+      if (liveCameraAvailable) {
+        statusEl.textContent = "Approved! Streaming live video to LoopCast Studio...";
+        startWsStream(st.token, w, h, micEnabled);
+      } else {
+        statusEl.textContent = "Approved! Tap 'Capture & Send Camera Frame' below to send live photos to LoopCast.";
+        document.getElementById('snapBtn').style.display = 'block';
+      }
     } else if (st.status === 'REJECTED') {
       clearInterval(timer);
-      statusEl.textContent = "Connection rejected on Main Device.";
+      statusEl.textContent = "Connection declined on Main Device.";
       stopTracks();
     }
   }, 1200);
+}
+
+async function sendCapturedFile(input) {
+  if (!input.files || !input.files[0] || !sessionToken) return;
+  const statusEl = document.getElementById('status');
+  statusEl.textContent = "Uploading camera frame...";
+  try {
+    const file = input.files[0];
+    const buf = await file.arrayBuffer();
+    const resp = await fetch('/api/cam/frame?token=' + encodeURIComponent(sessionToken), {
+      method: 'POST',
+      headers: {'Content-Type': 'image/jpeg'},
+      body: buf
+    });
+    if (resp.ok) {
+      statusEl.textContent = "Frame sent live to LoopCast Studio! Tap again to update.";
+    } else {
+      statusEl.textContent = "Upload failed (HTTP " + resp.status + ")";
+    }
+  } catch (e) {
+    statusEl.textContent = "Upload error: " + e.message;
+  }
+  input.value = "";
 }
 
 function startWsStream(token, w, h, micEnabled) {
@@ -753,6 +884,7 @@ function startWsStream(token, w, h, micEnabled) {
     document.getElementById('status').textContent = "Disconnected from LoopCast Studio.";
     document.getElementById('joinBtn').style.display = 'block';
     document.getElementById('discBtn').style.display = 'none';
+    document.getElementById('snapBtn').style.display = 'none';
   };
 }
 
@@ -774,6 +906,7 @@ async function disconnectCam() {
   document.getElementById('status').textContent = "Disconnected.";
   document.getElementById('joinBtn').style.display = 'block';
   document.getElementById('discBtn').style.display = 'none';
+  document.getElementById('snapBtn').style.display = 'none';
 }
 </script>
 </body>
