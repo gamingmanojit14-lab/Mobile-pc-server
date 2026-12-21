@@ -661,7 +661,8 @@ fun DownloaderScreen(
                             onExportToSaf = { id, uri -> viewModel.exportDownloadedMediaToSaf(id, uri) },
                             onExportToGallery = { id -> viewModel.exportDownloadedMediaToGallery(id) },
                             onRename = { id, newTitle -> viewModel.renameDownloadedMedia(id, newTitle) },
-                            onDelete = { id -> viewModel.deleteDownloadedMedia(id) }
+                            onDelete = { id -> viewModel.deleteDownloadedMedia(id) },
+                            onMoveToVault = { id -> viewModel.requestMoveToVault(id) }
                         )
                     }
                 }

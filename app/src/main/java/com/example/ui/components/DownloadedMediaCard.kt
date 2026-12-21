@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.FolderCopy
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
@@ -72,6 +73,7 @@ fun DownloadedMediaCard(
     onExportToGallery: (String) -> Unit,
     onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
+    onMoveToVault: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -278,16 +280,31 @@ fun DownloadedMediaCard(
                     Text(if (resumeFraction > 0.02f && resumeFraction < 0.96f) "Resume" else "Play")
                 }
 
-                Box {
-                    IconButton(
-                        onClick = { showMenu = true },
-                        modifier = Modifier.testTag("more_media_options_${entry.downloadId}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More options for ${entry.title}"
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isPlayable && onMoveToVault != null) {
+                        IconButton(
+                            onClick = { onMoveToVault(entry.downloadId) },
+                            modifier = Modifier.testTag("lock_to_vault_button_${entry.downloadId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Move ${entry.title} to Secret Vault",
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
+
+                    Box {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier.testTag("more_media_options_${entry.downloadId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options for ${entry.title}"
+                            )
+                        }
 
                     DropdownMenu(
                         expanded = showMenu,
@@ -330,6 +347,18 @@ fun DownloadedMediaCard(
                                 }
                             }
                         )
+                        if (isPlayable && onMoveToVault != null) {
+                            DropdownMenuItem(
+                                text = { Text("Move to Secret Vault") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = ElectricCyan)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onMoveToVault(entry.downloadId)
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Rename") },
                             leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null) },
@@ -349,6 +378,7 @@ fun DownloadedMediaCard(
                             }
                         )
                     }
+                }
                 }
             }
         }

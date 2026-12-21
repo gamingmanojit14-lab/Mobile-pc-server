@@ -43,7 +43,9 @@ class PersonalMediaStorageManager(
     val tempStagingDir: File,
     private val availableBytesProvider: () -> Long,
     private val totalBytesProvider: () -> Long,
-    private val androidMediaProbe: ((File) -> Pair<Long?, String?>?)? = null
+    private val androidMediaProbe: ((File) -> Pair<Long?, String?>?)? = null,
+    val vaultDir: File = File(libraryDir.parentFile ?: libraryDir, VAULT_DIR_NAME),
+    val hiddenDir: File = File(vaultDir, HIDDEN_DIR_NAME)
 ) {
 
     constructor(context: Context) : this(
@@ -61,12 +63,24 @@ class PersonalMediaStorageManager(
                 stat.blockCountLong * stat.blockSizeLong
             }.getOrDefault(0L)
         },
-        androidMediaProbe = { file -> probeWithAndroidRetriever(file) }
+        androidMediaProbe = { file -> probeWithAndroidRetriever(file) },
+        vaultDir = File(context.filesDir, VAULT_DIR_NAME),
+        hiddenDir = File(File(context.filesDir, VAULT_DIR_NAME), HIDDEN_DIR_NAME)
     )
 
     init {
         libraryDir.mkdirs()
         tempStagingDir.mkdirs()
+        ensurePrivateDirectory(vaultDir)
+        ensurePrivateDirectory(hiddenDir)
+    }
+
+    private fun ensurePrivateDirectory(dir: File) {
+        dir.mkdirs()
+        val noMedia = File(dir, ".nomedia")
+        if (!noMedia.exists()) {
+            runCatching { noMedia.createNewFile() }
+        }
     }
 
     fun getStorageStats(): LibraryStorageStats {
@@ -103,7 +117,21 @@ class PersonalMediaStorageManager(
      * Allocates a unique, safe destination file inside `loopcast_personal_library` preserving extension.
      */
     fun allocateUniqueLibraryFile(desiredBaseTitle: String, extension: String): File {
-        libraryDir.mkdirs()
+        return allocateUniqueFileIn(libraryDir, desiredBaseTitle, extension)
+    }
+
+    fun allocateUniqueVaultFile(desiredBaseTitle: String, extension: String): File {
+        ensurePrivateDirectory(vaultDir)
+        return allocateUniqueFileIn(vaultDir, desiredBaseTitle, extension)
+    }
+
+    fun allocateUniqueHiddenFile(desiredBaseTitle: String, extension: String): File {
+        ensurePrivateDirectory(hiddenDir)
+        return allocateUniqueFileIn(hiddenDir, desiredBaseTitle, extension)
+    }
+
+    private fun allocateUniqueFileIn(targetDir: File, desiredBaseTitle: String, extension: String): File {
+        targetDir.mkdirs()
         val cleanExt = extension.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "").ifBlank { "mp4" }
         val sanitizedBase = InputValidator.sanitizeFilename(desiredBaseTitle)
             .substringBeforeLast('.', desiredBaseTitle)
@@ -112,14 +140,65 @@ class PersonalMediaStorageManager(
             .take(88)
             .ifBlank { "loopcast_media" }
 
-        var candidate = File(libraryDir, "$sanitizedBase.$cleanExt")
+        var candidate = File(targetDir, "$sanitizedBase.$cleanExt")
         var counter = 1
         while (candidate.exists()) {
-            candidate = File(libraryDir, "${sanitizedBase}_($counter).$cleanExt")
+            candidate = File(targetDir, "${sanitizedBase}_($counter).$cleanExt")
             counter++
         }
-        require(isInsideDirectory(candidate, libraryDir)) { "Allocated file escaped personal library directory" }
+        require(isInsideDirectory(candidate, targetDir)) { "Allocated file escaped target storage directory" }
         return candidate
+    }
+
+    fun moveToVaultDirectory(currentPath: String, titleHint: String): Result<File> {
+        ensurePrivateDirectory(vaultDir)
+        return moveManagedFile(currentPath, vaultDir, titleHint)
+    }
+
+    fun moveToHiddenDirectory(currentPath: String, titleHint: String): Result<File> {
+        ensurePrivateDirectory(hiddenDir)
+        return moveManagedFile(currentPath, hiddenDir, titleHint)
+    }
+
+    fun restoreToLibraryDirectory(currentPath: String, titleHint: String): Result<File> {
+        libraryDir.mkdirs()
+        return moveManagedFile(currentPath, libraryDir, titleHint)
+    }
+
+    private fun moveManagedFile(currentPath: String, targetDir: File, titleHint: String): Result<File> {
+        if (currentPath.isBlank()) {
+            return Result.failure(IllegalArgumentException("Source media path is empty."))
+        }
+        val sourceFile = File(currentPath)
+        if (!isManagedLibraryFile(currentPath)) {
+            return Result.failure(SecurityException("Refused to move file outside LoopCast managed storage."))
+        }
+        if (!sourceFile.exists() || !sourceFile.isFile) {
+            return Result.failure(IllegalStateException("Original media file is missing."))
+        }
+        // Already directly in the target directory
+        val alreadyHere = runCatching {
+            sourceFile.parentFile?.canonicalPath == targetDir.canonicalPath
+        }.getOrDefault(false)
+        if (alreadyHere) return Result.success(sourceFile)
+
+        val ext = sourceFile.extension.ifBlank { "mp4" }
+        val baseTitle = titleHint.ifBlank { sourceFile.nameWithoutExtension }
+        val destFile = allocateUniqueFileIn(targetDir, baseTitle, ext)
+        return if (sourceFile.renameTo(destFile)) {
+            Result.success(destFile)
+        } else {
+            runCatching {
+                sourceFile.copyTo(destFile, overwrite = false)
+                if (!sourceFile.delete()) {
+                    // Best-effort cleanup of duplicate if copy succeeded
+                    runCatching { sourceFile.deleteOnExit() }
+                }
+                destFile
+            }.onFailure {
+                runCatching { destFile.delete() }
+            }
+        }
     }
 
     /**
@@ -238,18 +317,18 @@ class PersonalMediaStorageManager(
     }
 
     /**
-     * Renames a file inside LoopCast's Personal Media Library while preserving its file extension.
+     * Renames a file inside LoopCast's Personal Media Library, Secret Vault, or Hidden Section
+     * while keeping it inside the same directory and preserving its file extension.
      */
     fun renameLibraryFile(currentPath: String, newTitle: String): Result<File> {
         val currentFile = File(currentPath)
-        if (!isInsideDirectory(currentFile, libraryDir)) {
-            return Result.failure(SecurityException("Refused to rename file outside LoopCast Personal Media Library."))
-        }
+        val containingDir = resolveManagedDirectory(currentFile)
+            ?: return Result.failure(SecurityException("Refused to rename file outside LoopCast Personal Media Library."))
         if (!currentFile.exists()) {
             return Result.failure(IllegalStateException("Original media file is missing."))
         }
         val ext = currentFile.extension.ifBlank { "mp4" }
-        val target = allocateUniqueLibraryFile(newTitle, ext)
+        val target = allocateUniqueFileIn(containingDir, newTitle, ext)
         return if (currentFile.renameTo(target)) {
             Result.success(target)
         } else {
@@ -258,12 +337,12 @@ class PersonalMediaStorageManager(
     }
 
     /**
-     * Permanently deletes a single media file strictly inside LoopCast's Personal Media Library.
+     * Permanently deletes a single media file strictly inside LoopCast's managed directories.
      */
     fun deleteLibraryFile(path: String): Boolean {
         if (path.isBlank()) return true
         val file = File(path)
-        if (!isInsideDirectory(file, libraryDir)) return false
+        if (resolveManagedDirectory(file) == null) return false
         return !file.exists() || file.delete()
     }
 
@@ -305,7 +384,7 @@ class PersonalMediaStorageManager(
                     )
                 }
                 "COMPLETED" -> {
-                    if (entry.engineDevice == "MOBILE_PLUS_PC" && !isInsideDirectory(File(entry.outputPath), libraryDir)) {
+                    if (entry.engineDevice == "MOBILE_PLUS_PC" && !isManagedLibraryFile(entry.outputPath)) {
                         // Remote PC download residing on PC server — do not mark missing locally
                         continue
                     }
@@ -347,7 +426,26 @@ class PersonalMediaStorageManager(
 
     fun isManagedLibraryFile(path: String): Boolean {
         if (path.isBlank()) return false
-        return isInsideDirectory(File(path), libraryDir)
+        return resolveManagedDirectory(File(path)) != null
+    }
+
+    fun isVaultFile(path: String): Boolean {
+        if (path.isBlank()) return false
+        return isInsideDirectory(File(path), vaultDir)
+    }
+
+    fun isHiddenFile(path: String): Boolean {
+        if (path.isBlank()) return false
+        return isInsideDirectory(File(path), hiddenDir)
+    }
+
+    private fun resolveManagedDirectory(file: File): File? {
+        return when {
+            isInsideDirectory(file, hiddenDir) -> hiddenDir
+            isInsideDirectory(file, vaultDir) -> vaultDir
+            isInsideDirectory(file, libraryDir) -> libraryDir
+            else -> null
+        }
     }
 
     private fun isInsideDirectory(file: File, baseDir: File): Boolean {
@@ -361,6 +459,8 @@ class PersonalMediaStorageManager(
     companion object {
         const val LIBRARY_DIR_NAME = "loopcast_personal_library"
         const val TEMP_STAGING_DIR_NAME = "loopcast_temp_staging"
+        const val VAULT_DIR_NAME = "loopcast_secret_vault"
+        const val HIDDEN_DIR_NAME = ".hidden"
         const val DEFAULT_SAFETY_HEADROOM_BYTES = 50L * 1024L * 1024L // 50 MB
         const val MIN_VALID_MEDIA_BYTES = 16L
 

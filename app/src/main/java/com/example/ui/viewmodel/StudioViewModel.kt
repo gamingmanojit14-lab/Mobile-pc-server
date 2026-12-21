@@ -71,6 +71,11 @@ import com.example.model.TransferMethod
 import com.example.model.TransitionType
 import com.example.model.WatermarkConfig
 import com.example.security.InputValidator
+import com.example.security.MediaVaultState
+import com.example.security.SecretVaultManager
+import com.example.security.VaultAuthResult
+import com.example.security.VaultLockType
+import com.example.security.VaultSecuritySnapshot
 import com.example.service.ScheduledTaskWorker
 import com.example.service.StudioForegroundService
 import com.example.storage.MediaExportManager
@@ -81,6 +86,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -147,11 +153,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val schedules: StateFlow<List<ScheduleEntity>> = repository.schedules
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val secretVaultManager = SecretVaultManager(appContext)
+    val vaultSecurityState: StateFlow<VaultSecuritySnapshot> = secretVaultManager.state
+
     val downloadHistory: StateFlow<List<DownloadHistoryEntity>> = repository.downloadHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val personalMediaLibrary: StateFlow<List<DownloadHistoryEntity>> = repository.personalMediaLibrary
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Only emit vault/hidden entries while the matching lock is explicitly unlocked in memory.
+    val vaultItems: StateFlow<List<DownloadHistoryEntity>> = combine(
+        repository.vaultItems,
+        secretVaultManager.state
+    ) { items, sec ->
+        if (sec.isVaultUnlocked) items else emptyList()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val hiddenItems: StateFlow<List<DownloadHistoryEntity>> = combine(
+        repository.hiddenItems,
+        secretVaultManager.state
+    ) { items, sec ->
+        if (sec.isVaultUnlocked && sec.isHiddenUnlocked) items else emptyList()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vaultCount: StateFlow<Int> = repository.vaultCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val hiddenCount: StateFlow<Int> = repository.hiddenCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val conversionPresets: StateFlow<List<ConversionPresetEntity>> = repository.conversionPresets
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -218,6 +248,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _activePlayerDownloadId = MutableStateFlow<String?>(null)
     val activePlayerDownloadId: StateFlow<String?> = _activePlayerDownloadId.asStateFlow()
+
+    private val _activePlayerEntry = MutableStateFlow<DownloadHistoryEntity?>(null)
+    val activePlayerEntry: StateFlow<DownloadHistoryEntity?> = _activePlayerEntry.asStateFlow()
+
+    private val _pendingVaultMoveDownloadId = MutableStateFlow<String?>(null)
+    val pendingVaultMoveDownloadId: StateFlow<String?> = _pendingVaultMoveDownloadId.asStateFlow()
 
     private val _pendingDuplicatePlan = MutableStateFlow<Pair<ResolvedDownloadPlan, DownloadHistoryEntity>?>(null)
     val pendingDuplicatePlan: StateFlow<Pair<ResolvedDownloadPlan, DownloadHistoryEntity>?> = _pendingDuplicatePlan.asStateFlow()
@@ -1739,7 +1775,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     verified = act.verifiedPlayable
                 )
             }
-            all.filter { it.status == "COMPLETED" && it.isVerifiedPlayable && !it.audioOnly }
+            all.filter { it.status == "COMPLETED" && it.isVerifiedPlayable && !it.audioOnly && it.vaultState == MediaVaultState.NONE.storageKey }
                 .forEach { entry -> runCatching { repository.registerDownloadedMediaItem(entry) } }
             _libraryStorageStats.value = mobileEngine.storageManager.getStorageStats()
             if (!silent) {
@@ -1773,38 +1809,45 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openInAppPlayer(entry: DownloadHistoryEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            val file = File(entry.outputPath)
-            if (entry.outputPath.isBlank() || !file.exists() || !file.isFile) {
+            val latest = repository.getDownloadById(entry.downloadId) ?: entry
+            if (!isEntryAuthorizedForSession(latest)) {
+                showBanner("Unlock the Secret Vault to open this protected video.", isError = true)
+                return@launch
+            }
+            val file = File(latest.outputPath)
+            if (latest.outputPath.isBlank() || !file.exists() || !file.isFile) {
                 repository.updateDownloadVerification(
-                    downloadId = entry.downloadId,
+                    downloadId = latest.downloadId,
                     status = "MISSING_FILE",
                     errorMessage = "Media file is missing from LoopCast library.",
                     verified = false
                 )
-                showBanner("Cannot play '${entry.title}': file is missing from LoopCast storage.", isError = true)
+                showBanner("Cannot play '${latest.title}': file is missing from LoopCast storage.", isError = true)
                 return@launch
             }
             val check = mobileEngine.storageManager.verifyMediaFile(
                 file = file,
-                expectedSha256 = entry.sha256Checksum,
-                extensionHint = entry.formatExt
+                expectedSha256 = latest.sha256Checksum,
+                extensionHint = latest.formatExt
             )
             if (!check.isValid) {
                 repository.updateDownloadVerification(
-                    downloadId = entry.downloadId,
+                    downloadId = latest.downloadId,
                     status = "CORRUPTED",
                     errorMessage = check.failureReason ?: "Corrupted media file.",
                     verified = false
                 )
-                showBanner("Cannot play '${entry.title}': ${check.failureReason ?: "file is corrupted."}", isError = true)
+                showBanner("Cannot play '${latest.title}': ${check.failureReason ?: "file is corrupted."}", isError = true)
                 return@launch
             }
-            _activePlayerDownloadId.value = entry.downloadId
+            _activePlayerEntry.value = latest
+            _activePlayerDownloadId.value = latest.downloadId
         }
     }
 
     fun closeInAppPlayer() {
         _activePlayerDownloadId.value = null
+        _activePlayerEntry.value = null
     }
 
     fun savePlaybackPosition(downloadId: String, positionMs: Long) {
@@ -1825,6 +1868,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 showBanner("Media item not found.", isError = true)
                 return@launch
             }
+            if (!isEntryAuthorizedForSession(entry)) {
+                showBanner("Unlock the Secret Vault before renaming protected media.", isError = true)
+                return@launch
+            }
             val newPath = if (mobileEngine.storageManager.isManagedLibraryFile(entry.outputPath)) {
                 val renamed = mobileEngine.storageManager.renameLibraryFile(entry.outputPath, cleaned)
                 renamed.getOrElse { ex ->
@@ -1835,6 +1882,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 entry.outputPath
             }
             repository.renameDownloadEntry(downloadId, cleaned, newPath)
+            if (_activePlayerEntry.value?.downloadId == downloadId) {
+                _activePlayerEntry.value = entry.copy(title = cleaned, outputPath = newPath)
+            }
             showBanner("Renamed to '$cleaned'.")
         }
     }
@@ -1842,12 +1892,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteDownloadedMedia(downloadId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val entry = repository.getDownloadById(downloadId)
+            if (entry != null && !isEntryAuthorizedForSession(entry)) {
+                showBanner("Unlock the Secret Vault before deleting protected media.", isError = true)
+                return@launch
+            }
             if (entry != null && mobileEngine.storageManager.isManagedLibraryFile(entry.outputPath)) {
                 mobileEngine.storageManager.deleteLibraryFile(entry.outputPath)
             }
             repository.deleteDownloadHistory(downloadId)
+            runCatching { repository.deleteMediaItem("dl_$downloadId") }
             if (_activePlayerDownloadId.value == downloadId) {
                 _activePlayerDownloadId.value = null
+                _activePlayerEntry.value = null
             }
             _libraryStorageStats.value = mobileEngine.storageManager.getStorageStats()
             showBanner("Deleted '${entry?.title ?: "media"}' from LoopCast Personal Media Library.")
@@ -1859,6 +1915,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val entry = repository.getDownloadById(downloadId)
             if (entry == null || entry.outputPath.isBlank()) {
                 showBanner("Media item not found for export.", isError = true)
+                return@launch
+            }
+            if (!isEntryAuthorizedForSession(entry)) {
+                showBanner("Unlock the Secret Vault before exporting protected media.", isError = true)
                 return@launch
             }
             when (val res = MediaExportManager.exportToSafUri(appContext, File(entry.outputPath), destinationUri)) {
@@ -1881,6 +1941,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 showBanner("Media item not found for Gallery export.", isError = true)
                 return@launch
             }
+            if (!isEntryAuthorizedForSession(entry)) {
+                showBanner("Unlock the Secret Vault before exporting protected media.", isError = true)
+                return@launch
+            }
             val isAudio = entry.audioOnly || entry.downloadMode == DownloadMode.AUDIO_ONLY.name
             val res = MediaExportManager.exportToGallery(
                 context = appContext,
@@ -1899,6 +1963,192 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     showBanner(res.reason, isError = true)
                 }
             }
+        }
+    }
+
+    // --- Secret Vault & Inner Pattern-Protected Hidden Section ---
+
+    private fun isEntryAuthorizedForSession(entry: DownloadHistoryEntity): Boolean {
+        val sec = secretVaultManager.state.value
+        return when (MediaVaultState.fromStorage(entry.vaultState)) {
+            MediaVaultState.NONE -> true
+            MediaVaultState.VAULT -> sec.isVaultUnlocked
+            MediaVaultState.HIDDEN -> sec.isVaultUnlocked && sec.isHiddenUnlocked
+        }
+    }
+
+    fun requestMoveToVault(downloadId: String) {
+        if (!secretVaultManager.state.value.isVaultConfigured) {
+            _pendingVaultMoveDownloadId.value = downloadId
+            return
+        }
+        moveMediaToVault(downloadId)
+    }
+
+    fun dismissPendingVaultMove() {
+        _pendingVaultMoveDownloadId.value = null
+    }
+
+    fun completePendingVaultSetupAndMove(type: VaultLockType, rawSecret: String): VaultAuthResult {
+        val result = secretVaultManager.setupOrUpdateVaultLock(type, rawSecret, unlockImmediately = true)
+        if (result is VaultAuthResult.Success) {
+            val pendingId = _pendingVaultMoveDownloadId.value
+            _pendingVaultMoveDownloadId.value = null
+            if (!pendingId.isNullOrBlank()) {
+                moveMediaToVault(pendingId)
+            } else {
+                showBanner("Secret Vault lock configured (${type.label}).")
+            }
+        }
+        return result
+    }
+
+    fun setupOrUpdateVaultLock(type: VaultLockType, rawSecret: String): VaultAuthResult {
+        val result = secretVaultManager.setupOrUpdateVaultLock(type, rawSecret, unlockImmediately = true)
+        if (result is VaultAuthResult.Success) {
+            showBanner("Secret Vault lock updated to ${type.label}.")
+        }
+        return result
+    }
+
+    fun unlockVault(rawSecret: String): VaultAuthResult = secretVaultManager.unlockVault(rawSecret)
+
+    fun lockVault() {
+        secretVaultManager.lockAll()
+        val currentPlaying = _activePlayerEntry.value
+        if (currentPlaying != null && MediaVaultState.fromStorage(currentPlaying.vaultState) != MediaVaultState.NONE) {
+            closeInAppPlayer()
+        }
+    }
+
+    fun setupOrUpdateHiddenPattern(rawPattern: String): VaultAuthResult {
+        val result = secretVaultManager.setupOrUpdateHiddenPattern(rawPattern, unlockImmediately = true)
+        if (result is VaultAuthResult.Success) {
+            showBanner("Hidden Section pattern lock saved.")
+        }
+        return result
+    }
+
+    fun unlockHiddenSection(rawPattern: String): VaultAuthResult =
+        secretVaultManager.unlockHiddenSection(rawPattern)
+
+    fun lockHiddenSection() {
+        secretVaultManager.lockHiddenSection()
+        val currentPlaying = _activePlayerEntry.value
+        if (currentPlaying != null && MediaVaultState.fromStorage(currentPlaying.vaultState) == MediaVaultState.HIDDEN) {
+            closeInAppPlayer()
+        }
+    }
+
+    fun moveMediaToVault(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!secretVaultManager.state.value.isVaultConfigured) {
+                _pendingVaultMoveDownloadId.value = downloadId
+                return@launch
+            }
+            val entry = repository.getDownloadById(downloadId)
+            if (entry == null) {
+                showBanner("Video not found.", isError = true)
+                return@launch
+            }
+            val moved = mobileEngine.storageManager.moveToVaultDirectory(entry.outputPath, entry.title)
+            val newPath = moved.getOrElse { ex ->
+                showBanner("Could not move to Secret Vault: ${ex.message}", isError = true)
+                return@launch
+            }.absolutePath
+            repository.updateDownloadVaultLocation(downloadId, MediaVaultState.VAULT.storageKey, newPath)
+            runCatching { repository.deleteMediaItem("dl_$downloadId") }
+            if (_activePlayerDownloadId.value == downloadId && !secretVaultManager.state.value.isVaultUnlocked) {
+                closeInAppPlayer()
+            } else if (_activePlayerEntry.value?.downloadId == downloadId) {
+                _activePlayerEntry.value = entry.copy(outputPath = newPath, vaultState = MediaVaultState.VAULT.storageKey)
+            }
+            _libraryStorageStats.value = mobileEngine.storageManager.getStorageStats()
+            showBanner("'${entry.title}' moved to Secret Vault and protected.")
+        }
+    }
+
+    fun moveVaultMediaToHidden(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!secretVaultManager.state.value.isVaultUnlocked) {
+                showBanner("Unlock the Secret Vault first.", isError = true)
+                return@launch
+            }
+            if (!secretVaultManager.state.value.isHiddenConfigured) {
+                showBanner("Set a pattern lock for the Hidden Section first.", isError = true)
+                return@launch
+            }
+            val entry = repository.getDownloadById(downloadId)
+            if (entry == null) {
+                showBanner("Video not found.", isError = true)
+                return@launch
+            }
+            val moved = mobileEngine.storageManager.moveToHiddenDirectory(entry.outputPath, entry.title)
+            val newPath = moved.getOrElse { ex ->
+                showBanner("Could not hide video: ${ex.message}", isError = true)
+                return@launch
+            }.absolutePath
+            repository.updateDownloadVaultLocation(downloadId, MediaVaultState.HIDDEN.storageKey, newPath)
+            if (_activePlayerDownloadId.value == downloadId && !secretVaultManager.state.value.isHiddenUnlocked) {
+                closeInAppPlayer()
+            } else if (_activePlayerEntry.value?.downloadId == downloadId) {
+                _activePlayerEntry.value = entry.copy(outputPath = newPath, vaultState = MediaVaultState.HIDDEN.storageKey)
+            }
+            showBanner("'${entry.title}' moved inside the Hidden Section.")
+        }
+    }
+
+    fun moveHiddenMediaToVault(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sec = secretVaultManager.state.value
+            if (!sec.isVaultUnlocked || !sec.isHiddenUnlocked) {
+                showBanner("Unlock the Hidden Section first.", isError = true)
+                return@launch
+            }
+            val entry = repository.getDownloadById(downloadId)
+            if (entry == null) {
+                showBanner("Video not found.", isError = true)
+                return@launch
+            }
+            val moved = mobileEngine.storageManager.moveToVaultDirectory(entry.outputPath, entry.title)
+            val newPath = moved.getOrElse { ex ->
+                showBanner("Could not move back to Vault: ${ex.message}", isError = true)
+                return@launch
+            }.absolutePath
+            repository.updateDownloadVaultLocation(downloadId, MediaVaultState.VAULT.storageKey, newPath)
+            if (_activePlayerEntry.value?.downloadId == downloadId) {
+                _activePlayerEntry.value = entry.copy(outputPath = newPath, vaultState = MediaVaultState.VAULT.storageKey)
+            }
+            showBanner("'${entry.title}' moved back to Secret Vault.")
+        }
+    }
+
+    fun restoreMediaFromVaultToLibrary(downloadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val entry = repository.getDownloadById(downloadId)
+            if (entry == null) {
+                showBanner("Video not found.", isError = true)
+                return@launch
+            }
+            if (!isEntryAuthorizedForSession(entry)) {
+                showBanner("Unlock the Secret Vault before restoring protected media.", isError = true)
+                return@launch
+            }
+            val moved = mobileEngine.storageManager.restoreToLibraryDirectory(entry.outputPath, entry.title)
+            val newPath = moved.getOrElse { ex ->
+                showBanner("Could not restore video: ${ex.message}", isError = true)
+                return@launch
+            }.absolutePath
+            repository.updateDownloadVaultLocation(downloadId, MediaVaultState.NONE.storageKey, newPath)
+            val restored = entry.copy(outputPath = newPath, vaultState = MediaVaultState.NONE.storageKey)
+            if (!restored.audioOnly) {
+                runCatching { repository.registerDownloadedMediaItem(restored) }
+            }
+            if (_activePlayerEntry.value?.downloadId == downloadId) {
+                _activePlayerEntry.value = restored
+            }
+            _libraryStorageStats.value = mobileEngine.storageManager.getStorageStats()
+            showBanner("'${entry.title}' restored to My Library.")
         }
     }
 

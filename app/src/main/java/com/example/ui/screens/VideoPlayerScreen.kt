@@ -129,8 +129,20 @@ fun VideoPlayerScreen(
     }
 
     val isAudioOnly = entry.audioOnly || entry.downloadMode == DownloadMode.AUDIO_ONLY.name
+    val isProtectedVaultMedia = entry.vaultState != "NONE"
     val mimeType = remember(entry.formatExt, isAudioOnly) {
         MediaExportManager.mimeTypeForExtension(entry.formatExt, isAudioOnly)
+    }
+
+    DisposableEffect(activity, isProtectedVaultMedia) {
+        if (isProtectedVaultMedia) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (isProtectedVaultMedia) {
+                activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
     }
 
     var isPlaying by remember { mutableStateOf(true) }

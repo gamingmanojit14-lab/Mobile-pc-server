@@ -44,6 +44,10 @@ class StudioRepository(
     val schedules: Flow<List<ScheduleEntity>> = database.scheduleDao().observeSchedules()
     val downloadHistory: Flow<List<DownloadHistoryEntity>> = database.historyDao().observeDownloads()
     val personalMediaLibrary: Flow<List<DownloadHistoryEntity>> = database.historyDao().observePersonalLibrary()
+    val vaultItems: Flow<List<DownloadHistoryEntity>> = database.historyDao().observeVaultItems()
+    val hiddenItems: Flow<List<DownloadHistoryEntity>> = database.historyDao().observeHiddenItems()
+    val vaultCount: Flow<Int> = database.historyDao().observeVaultCount()
+    val hiddenCount: Flow<Int> = database.historyDao().observeHiddenCount()
     val conversionPresets: Flow<List<ConversionPresetEntity>> = database.historyDao().observePresets()
     val recordingHistory: Flow<List<RecordingHistoryEntity>> = database.historyDao().observeRecordings()
     val recentLogs: Flow<List<LogEntryEntity>> = database.historyDao().observeRecentLogs()
@@ -425,6 +429,9 @@ class StudioRepository(
 
     suspend fun renameDownloadEntry(downloadId: String, newTitle: String, newOutputPath: String) =
         database.historyDao().renameDownload(downloadId, newTitle, newOutputPath)
+
+    suspend fun updateDownloadVaultLocation(downloadId: String, vaultState: String, newOutputPath: String) =
+        database.historyDao().updateVaultLocation(downloadId, vaultState, newOutputPath)
 
     suspend fun updateDownloadVerification(
         downloadId: String,

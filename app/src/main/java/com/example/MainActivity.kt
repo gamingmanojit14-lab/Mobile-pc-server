@@ -374,6 +374,7 @@ private fun LoopCastStudioRootContent(
     val composerMetrics by viewModel.ecosystem.composerMetrics.collectAsStateWithLifecycle()
     val pendingModeSwitch by viewModel.pendingModeSwitch.collectAsStateWithLifecycle()
     val activePlayerDownloadId by viewModel.activePlayerDownloadId.collectAsStateWithLifecycle()
+    val activePlayerEntryState by viewModel.activePlayerEntry.collectAsStateWithLifecycle()
     val downloadHistory by viewModel.downloadHistory.collectAsStateWithLifecycle()
 
     var forceShowWizard by remember { mutableStateOf(false) }
@@ -428,7 +429,7 @@ private fun LoopCastStudioRootContent(
         return
     }
 
-    val activePlayerEntry = activePlayerDownloadId?.let { id ->
+    val activePlayerEntry = activePlayerEntryState ?: activePlayerDownloadId?.let { id ->
         downloadHistory.firstOrNull { it.downloadId == id }
     }
     if (activePlayerEntry != null) {

@@ -132,11 +132,23 @@ interface ScheduleDao {
 
 @Dao
 interface HistoryDao {
-    @Query("SELECT * FROM download_history ORDER BY createdAt DESC")
+    @Query("SELECT * FROM download_history WHERE vaultState = 'NONE' ORDER BY createdAt DESC")
     fun observeDownloads(): Flow<List<DownloadHistoryEntity>>
 
-    @Query("SELECT * FROM download_history WHERE status = 'COMPLETED' AND isVerifiedPlayable = 1 ORDER BY createdAt DESC")
+    @Query("SELECT * FROM download_history WHERE status = 'COMPLETED' AND isVerifiedPlayable = 1 AND vaultState = 'NONE' ORDER BY createdAt DESC")
     fun observePersonalLibrary(): Flow<List<DownloadHistoryEntity>>
+
+    @Query("SELECT * FROM download_history WHERE status = 'COMPLETED' AND vaultState = 'VAULT' ORDER BY createdAt DESC")
+    fun observeVaultItems(): Flow<List<DownloadHistoryEntity>>
+
+    @Query("SELECT * FROM download_history WHERE status = 'COMPLETED' AND vaultState = 'HIDDEN' ORDER BY createdAt DESC")
+    fun observeHiddenItems(): Flow<List<DownloadHistoryEntity>>
+
+    @Query("SELECT COUNT(*) FROM download_history WHERE status = 'COMPLETED' AND vaultState = 'VAULT'")
+    fun observeVaultCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM download_history WHERE status = 'COMPLETED' AND vaultState = 'HIDDEN'")
+    fun observeHiddenCount(): Flow<Int>
 
     @Query("SELECT * FROM download_history ORDER BY createdAt DESC")
     suspend fun getAllDownloadsSnapshot(): List<DownloadHistoryEntity>
@@ -144,7 +156,7 @@ interface HistoryDao {
     @Query("SELECT * FROM download_history WHERE downloadId = :downloadId LIMIT 1")
     suspend fun getDownloadById(downloadId: String): DownloadHistoryEntity?
 
-    @Query("SELECT * FROM download_history WHERE status = 'COMPLETED' AND isVerifiedPlayable = 1 AND ((:videoId != '' AND videoId = :videoId) OR url = :url) AND downloadMode = :downloadMode AND resolution = :resolution AND formatExt = :formatExt LIMIT 1")
+    @Query("SELECT * FROM download_history WHERE status = 'COMPLETED' AND isVerifiedPlayable = 1 AND vaultState = 'NONE' AND ((:videoId != '' AND videoId = :videoId) OR url = :url) AND downloadMode = :downloadMode AND resolution = :resolution AND formatExt = :formatExt LIMIT 1")
     suspend fun findCompletedDuplicate(
         videoId: String,
         url: String,
@@ -161,6 +173,9 @@ interface HistoryDao {
 
     @Query("UPDATE download_history SET title = :newTitle, outputPath = :newOutputPath WHERE downloadId = :downloadId")
     suspend fun renameDownload(downloadId: String, newTitle: String, newOutputPath: String)
+
+    @Query("UPDATE download_history SET vaultState = :vaultState, outputPath = :newOutputPath WHERE downloadId = :downloadId")
+    suspend fun updateVaultLocation(downloadId: String, vaultState: String, newOutputPath: String)
 
     @Query("UPDATE download_history SET status = :status, errorMessage = :errorMessage, isVerifiedPlayable = :verified WHERE downloadId = :downloadId")
     suspend fun updateDownloadVerification(downloadId: String, status: String, errorMessage: String?, verified: Boolean)

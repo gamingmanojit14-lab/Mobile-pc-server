@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Settings
@@ -112,7 +113,11 @@ fun DownloaderWorkspaceScreen(
     onSubTabConsumed: () -> Unit = {}
 ) {
     val downloads by viewModel.downloadHistory.collectAsStateWithLifecycle()
+    val vaultCount by viewModel.vaultCount.collectAsStateWithLifecycle()
+    val hiddenCount by viewModel.hiddenCount.collectAsStateWithLifecycle()
+    val pendingVaultMoveId by viewModel.pendingVaultMoveDownloadId.collectAsStateWithLifecycle()
     val activeDownloads = downloads.count { it.status.uppercase() in listOf("DOWNLOADING", "QUEUED", "STARTING") }
+    val protectedTotal = vaultCount + hiddenCount
     var activeTab by rememberSaveable { mutableStateOf("download") }
 
     LaunchedEffect(requestedSubTab) {
@@ -134,6 +139,12 @@ fun DownloaderWorkspaceScreen(
             label = "My Library",
             icon = Icons.Default.VideoLibrary,
             badgeText = if (downloads.isNotEmpty()) downloads.size.toString() else null
+        ),
+        SubToolTab(
+            id = "vault",
+            label = "Secret Vault",
+            icon = Icons.Default.Lock,
+            badgeText = if (protectedTotal > 0) protectedTotal.toString() else null
         )
     )
 
@@ -147,7 +158,12 @@ fun DownloaderWorkspaceScreen(
             when (activeTab) {
                 "library" -> PersonalMediaLibraryScreen(
                     viewModel = viewModel,
-                    onOpenDownloader = { activeTab = "download" }
+                    onOpenDownloader = { activeTab = "download" },
+                    onOpenVault = { activeTab = "vault" }
+                )
+                "vault" -> SecretVaultScreen(
+                    viewModel = viewModel,
+                    onOpenLibrary = { activeTab = "library" }
                 )
                 else -> DownloaderScreen(
                     viewModel = viewModel,
@@ -155,6 +171,21 @@ fun DownloaderWorkspaceScreen(
                 )
             }
         }
+    }
+
+    if (pendingVaultMoveId != null) {
+        com.example.ui.components.VaultSetupDialog(
+            title = "Lock This Video in Secret Vault",
+            subtitle = "Create a PIN, Password, or Pattern first. The video will move straight into your Secret Vault.",
+            onDismiss = { viewModel.dismissPendingVaultMove() },
+            onSave = { type, secret ->
+                val result = viewModel.completePendingVaultSetupAndMove(type, secret)
+                if (result is com.example.security.VaultAuthResult.Success) {
+                    activeTab = "vault"
+                }
+                result
+            }
+        )
     }
 }
 

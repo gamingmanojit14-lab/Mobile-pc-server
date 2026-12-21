@@ -22,7 +22,7 @@ import java.util.WeakHashMap
         RecordingHistoryEntity::class,
         LogEntryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class LoopCastDatabase : RoomDatabase() {
@@ -52,6 +52,12 @@ abstract class LoopCastDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE download_history ADD COLUMN vaultState TEXT NOT NULL DEFAULT 'NONE'")
+            }
+        }
+
         fun getInstance(context: Context): LoopCastDatabase {
             val appCtx = context.applicationContext ?: context
             return synchronized(this) {
@@ -61,7 +67,7 @@ abstract class LoopCastDatabase : RoomDatabase() {
                         LoopCastDatabase::class.java,
                         "loopcast_studio.db"
                     )
-                        .addMigrations(MIGRATION_1_2)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                         .fallbackToDestructiveMigration(dropAllTables = false)
                         .build()
                 }

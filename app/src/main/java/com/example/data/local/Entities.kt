@@ -145,7 +145,8 @@ data class DownloadHistoryEntity(
     val durationSeconds: Long = 0L,
     val lastPlaybackPositionMs: Long = 0L,
     val sha256Checksum: String? = null,
-    val isVerifiedPlayable: Boolean = false
+    val isVerifiedPlayable: Boolean = false,
+    val vaultState: String = "NONE" // NONE, VAULT, HIDDEN
 )
 
 @Entity(tableName = "conversion_presets")
