@@ -114,6 +114,26 @@ class SecretVaultTest {
         assertEquals(VaultAuthResult.Success, manager.unlockVault("1357"))
         assertTrue(manager.state.value.isVaultUnlocked)
         assertFalse(manager.state.value.isHiddenUnlocked)
+
+        // Entering Password 2 (Hidden Lock) directly on the Secret Vault lock screen opens BOTH Vault + Hidden Section
+        manager.lockAll()
+        assertEquals(VaultAuthResult.Success, manager.unlockVault("0-3-6-7", inputType = VaultLockType.PATTERN))
+        assertTrue(manager.state.value.isVaultUnlocked)
+        assertTrue(manager.state.value.isHiddenUnlocked)
+
+        // Reject setting identical PIN for both locks
+        assertTrue(manager.setupOrUpdateHiddenLock(VaultLockType.PIN, "1357") is VaultAuthResult.ValidationError)
+
+        // Same-type dual PIN: 1357 opens normal Vault only, 9876 opens Vault + Hidden Section
+        assertEquals(VaultAuthResult.Success, manager.setupOrUpdateHiddenLock(VaultLockType.PIN, "9876", unlockImmediately = false))
+        manager.lockAll()
+        assertEquals(VaultAuthResult.Success, manager.unlockVault("1357", inputType = VaultLockType.PIN))
+        assertTrue(manager.state.value.isVaultUnlocked)
+        assertFalse(manager.state.value.isHiddenUnlocked)
+        manager.lockAll()
+        assertEquals(VaultAuthResult.Success, manager.unlockVault("9876", inputType = VaultLockType.PIN))
+        assertTrue(manager.state.value.isVaultUnlocked)
+        assertTrue(manager.state.value.isHiddenUnlocked)
     }
 
     @Test

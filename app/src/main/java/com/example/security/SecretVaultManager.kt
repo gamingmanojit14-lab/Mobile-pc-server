@@ -37,10 +37,15 @@ data class VaultSecuritySnapshot(
     val vaultFailedAttempts: Int = 0,
     val vaultLockoutUntilMs: Long = 0L,
     val isHiddenConfigured: Boolean = false,
+    val hiddenLockType: VaultLockType? = null,
     val isHiddenUnlocked: Boolean = false,
     val hiddenFailedAttempts: Int = 0,
     val hiddenLockoutUntilMs: Long = 0L
 ) {
+    /** Distinct lock types configured across primary Vault lock and Hidden master lock. */
+    val configuredEntryLockTypes: List<VaultLockType>
+        get() = listOfNotNull(vaultLockType, hiddenLockType).distinct()
+
     fun vaultCooldownRemainingSeconds(nowMs: Long = System.currentTimeMillis()): Int {
         val diff = vaultLockoutUntilMs - nowMs
         return if (diff > 0L) ((diff + 999L) / 1000L).toInt() else 0
@@ -96,13 +101,16 @@ private class SharedPrefsVaultCredentialStore(context: Context) : VaultCredentia
 }
 
 /**
- * Manages the outer Secret Vault lock (PIN / Password / Pattern) and the inner Hidden Section
- * Pattern Lock inside LoopCast's Downloaded Media library.
+ * Manages the dual-password Secret Vault inside LoopCast's Downloaded Media library:
+ * - Primary Lock (Lock 1): Opens ONLY the normal Secret Vault. The Hidden Section stays completely hidden.
+ * - Hidden Master Lock (Lock 2): Entered on the same Secret Vault lock screen to open the Vault
+ *   AND reveal the Hidden Section underneath.
  *
  * Security safeguards:
  * - Never stores plaintext PINs, passwords, or patterns.
  * - Uses per-credential 16-byte random salt + PBKDF2 hashing (SHA-256 on API 26+, SHA-1 on API 24–25)
  *   with constant-time comparison (`MessageDigest.isEqual`).
+ * - Prevents Lock 1 and Lock 2 from sharing the exact same credential.
  * - Wraps stored hash records in AndroidKeyStore AES-256-GCM on device.
  * - Tracks failed attempts and enforces cooldown lockout after 5 consecutive failures.
  * - Unlocked flags live strictly in memory and reset immediately on Lock or backgrounding.
@@ -168,6 +176,7 @@ class SecretVaultManager(
             vaultFailedAttempts = vaultCred?.failedAttempts ?: 0,
             vaultLockoutUntilMs = vaultCred?.lockoutUntilMs ?: 0L,
             isHiddenConfigured = hiddenCred != null,
+            hiddenLockType = hiddenCred?.type,
             isHiddenUnlocked = vaultCred != null && vaultUnlocked && hiddenCred != null && hiddenUnlocked,
             hiddenFailedAttempts = hiddenCred?.failedAttempts ?: 0,
             hiddenLockoutUntilMs = hiddenCred?.lockoutUntilMs ?: 0L
@@ -186,6 +195,10 @@ class SecretVaultManager(
     ): VaultAuthResult {
         val normalized = normalizeAndValidate(type, rawSecret)
             ?: return VaultAuthResult.ValidationError(validationHintFor(type))
+        val existingHidden = readHiddenCredential()
+        if (existingHidden != null && existingHidden.type == type && verifyCredential(existingHidden, normalized)) {
+            return VaultAuthResult.ValidationError("Primary Vault lock must be different from your Hidden Section lock.")
+        }
         val cred = hashCredential(type, normalized)
         store.writeRecord(KEY_VAULT, cred.toJson())
         _state.update {
@@ -197,40 +210,70 @@ class SecretVaultManager(
         return VaultAuthResult.Success
     }
 
-    fun setupOrUpdateHiddenPattern(
-        rawPattern: String,
+    fun setupOrUpdateHiddenLock(
+        type: VaultLockType,
+        rawSecret: String,
         unlockImmediately: Boolean = true
     ): VaultAuthResult {
         if (!_state.value.isVaultUnlocked) {
-            return VaultAuthResult.ValidationError("Unlock the Secret Vault before setting the Hidden Section pattern.")
+            return VaultAuthResult.ValidationError("Unlock the Secret Vault before setting the Hidden Section lock.")
         }
-        val normalized = normalizeAndValidate(VaultLockType.PATTERN, rawPattern)
-            ?: return VaultAuthResult.ValidationError(validationHintFor(VaultLockType.PATTERN))
-        val cred = hashCredential(VaultLockType.PATTERN, normalized)
+        val normalized = normalizeAndValidate(type, rawSecret)
+            ?: return VaultAuthResult.ValidationError(validationHintFor(type))
+        val existingVault = readVaultCredential()
+        if (existingVault != null && existingVault.type == type && verifyCredential(existingVault, normalized)) {
+            return VaultAuthResult.ValidationError("Hidden Section lock must be different from your normal Vault lock.")
+        }
+        val cred = hashCredential(type, normalized)
         store.writeRecord(KEY_HIDDEN, cred.toJson())
         _state.value = buildSnapshot(vaultUnlocked = true, hiddenUnlocked = unlockImmediately)
         return VaultAuthResult.Success
     }
 
-    fun unlockVault(rawSecret: String): VaultAuthResult {
-        val cred = readVaultCredential() ?: return VaultAuthResult.NotConfigured
+    fun setupOrUpdateHiddenPattern(
+        rawPattern: String,
+        unlockImmediately: Boolean = true
+    ): VaultAuthResult = setupOrUpdateHiddenLock(VaultLockType.PATTERN, rawPattern, unlockImmediately)
+
+    /**
+     * Dual-password unlock at the Secret Vault entry screen:
+     * - Matching Lock 2 (Hidden Master Lock) unlocks the Secret Vault AND reveals the Hidden Section.
+     * - Matching Lock 1 (Primary Vault Lock) unlocks ONLY the normal Secret Vault (Hidden Section remains hidden).
+     */
+    fun unlockVault(rawSecret: String, inputType: VaultLockType? = null): VaultAuthResult {
+        val vaultCred = readVaultCredential() ?: return VaultAuthResult.NotConfigured
+        val hiddenCred = readHiddenCredential()
         val now = clockMs()
-        if (cred.lockoutUntilMs > now) {
-            val remainingSec = ((cred.lockoutUntilMs - now + 999L) / 1000L).toInt()
+        if (vaultCred.lockoutUntilMs > now) {
+            val remainingSec = ((vaultCred.lockoutUntilMs - now + 999L) / 1000L).toInt()
             refreshState()
             return VaultAuthResult.LockedOut(remainingSec)
         }
-        val normalized = normalizeSecret(cred.type, rawSecret)
-        val ok = verifyCredential(cred, normalized)
-        if (ok) {
-            val cleared = cred.copy(failedAttempts = 0, lockoutUntilMs = 0L)
-            store.writeRecord(KEY_VAULT, cleared.toJson())
-            _state.value = buildSnapshot(vaultUnlocked = true, hiddenUnlocked = false)
-            return VaultAuthResult.Success
+
+        // Check Hidden Master Lock (Lock 2) first so it reveals both Vault + Hidden Section
+        if (hiddenCred != null && (inputType == null || hiddenCred.type == inputType)) {
+            val hiddenCandidate = normalizeSecret(hiddenCred.type, rawSecret)
+            if (verifyCredential(hiddenCred, hiddenCandidate)) {
+                store.writeRecord(KEY_VAULT, vaultCred.copy(failedAttempts = 0, lockoutUntilMs = 0L).toJson())
+                store.writeRecord(KEY_HIDDEN, hiddenCred.copy(failedAttempts = 0, lockoutUntilMs = 0L).toJson())
+                _state.value = buildSnapshot(vaultUnlocked = true, hiddenUnlocked = true)
+                return VaultAuthResult.Success
+            }
         }
-        val newFails = cred.failedAttempts + 1
+
+        // Check Primary Vault Lock (Lock 1) — opens ONLY normal Secret Vault
+        if (inputType == null || vaultCred.type == inputType) {
+            val vaultCandidate = normalizeSecret(vaultCred.type, rawSecret)
+            if (verifyCredential(vaultCred, vaultCandidate)) {
+                store.writeRecord(KEY_VAULT, vaultCred.copy(failedAttempts = 0, lockoutUntilMs = 0L).toJson())
+                _state.value = buildSnapshot(vaultUnlocked = true, hiddenUnlocked = false)
+                return VaultAuthResult.Success
+            }
+        }
+
+        val newFails = vaultCred.failedAttempts + 1
         val lockUntil = if (newFails >= MAX_FAILED_ATTEMPTS) now + LOCKOUT_DURATION_MS else 0L
-        val updated = cred.copy(
+        val updated = vaultCred.copy(
             failedAttempts = if (lockUntil > 0L) 0 else newFails,
             lockoutUntilMs = lockUntil
         )
@@ -243,7 +286,7 @@ class SecretVaultManager(
         }
     }
 
-    fun unlockHiddenSection(rawPattern: String): VaultAuthResult {
+    fun unlockHiddenSection(rawSecret: String): VaultAuthResult {
         if (!_state.value.isVaultUnlocked) {
             return VaultAuthResult.ValidationError("Unlock the Secret Vault first.")
         }
@@ -254,7 +297,7 @@ class SecretVaultManager(
             refreshState()
             return VaultAuthResult.LockedOut(remainingSec)
         }
-        val normalized = normalizeSecret(VaultLockType.PATTERN, rawPattern)
+        val normalized = normalizeSecret(cred.type, rawSecret)
         val ok = verifyCredential(cred, normalized)
         if (ok) {
             val cleared = cred.copy(failedAttempts = 0, lockoutUntilMs = 0L)
@@ -287,15 +330,18 @@ class SecretVaultManager(
         return if (ok) VaultAuthResult.Success else VaultAuthResult.WrongCredential(0)
     }
 
-    fun verifyCurrentHiddenPattern(rawPattern: String): VaultAuthResult {
+    fun verifyCurrentHiddenCredential(rawSecret: String): VaultAuthResult {
         val cred = readHiddenCredential() ?: return VaultAuthResult.NotConfigured
         val now = clockMs()
         if (cred.lockoutUntilMs > now) {
             return VaultAuthResult.LockedOut(((cred.lockoutUntilMs - now + 999L) / 1000L).toInt())
         }
-        val ok = verifyCredential(cred, normalizeSecret(VaultLockType.PATTERN, rawPattern))
+        val ok = verifyCredential(cred, normalizeSecret(cred.type, rawSecret))
         return if (ok) VaultAuthResult.Success else VaultAuthResult.WrongCredential(0)
     }
+
+    fun verifyCurrentHiddenPattern(rawPattern: String): VaultAuthResult =
+        verifyCurrentHiddenCredential(rawPattern)
 
     fun lockHiddenSection() {
         val cur = _state.value

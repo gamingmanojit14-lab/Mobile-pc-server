@@ -4,11 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,11 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Shield
@@ -49,6 +46,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +83,6 @@ import com.example.security.VaultAuthResult
 import com.example.security.VaultLockType
 import com.example.ui.components.CooldownTickerBanner
 import com.example.ui.components.DeleteMediaConfirmDialog
-import com.example.ui.components.HiddenPatternSetupDialog
 import com.example.ui.components.PasswordLockInput
 import com.example.ui.components.PatternLockPad
 import com.example.ui.components.PinLockPad
@@ -114,18 +111,15 @@ fun SecretVaultScreen(
     val vaultItems by viewModel.vaultItems.collectAsStateWithLifecycle()
     val hiddenItems by viewModel.hiddenItems.collectAsStateWithLifecycle()
     val libraryItems by viewModel.personalMediaLibrary.collectAsStateWithLifecycle()
-    val vaultCount by viewModel.vaultCount.collectAsStateWithLifecycle()
-    val hiddenCount by viewModel.hiddenCount.collectAsStateWithLifecycle()
     val activePlayerId by viewModel.activePlayerDownloadId.collectAsStateWithLifecycle()
 
     var showVaultSetupDialog by remember { mutableStateOf(false) }
     var showChangeVaultVerify by remember { mutableStateOf(false) }
+    var showLocksMenuDialog by remember { mutableStateOf(false) }
     var showHiddenSetupDialog by remember { mutableStateOf(false) }
     var showChangeHiddenVerify by remember { mutableStateOf(false) }
-    var showHiddenUnlockPad by remember { mutableStateOf(false) }
     var showAddFromLibraryDialog by remember { mutableStateOf(false) }
     var showAddToHiddenDialog by remember { mutableStateOf(false) }
-    var pendingHideDownloadId by remember { mutableStateOf<String?>(null) }
 
     // Protect vault content from screenshots and Recents preview thumbnails
     DisposableEffect(context) {
@@ -141,7 +135,6 @@ fun SecretVaultScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && activePlayerId == null) {
                 viewModel.lockVault()
-                showHiddenUnlockPad = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -164,24 +157,32 @@ fun SecretVaultScreen(
 
             !sec.isVaultUnlocked -> {
                 VaultUnlockGateCard(
-                    lockType = sec.vaultLockType ?: VaultLockType.PIN,
-                    totalProtectedCount = vaultCount + hiddenCount,
+                    entryLockTypes = sec.configuredEntryLockTypes.ifEmpty {
+                        listOf(sec.vaultLockType ?: VaultLockType.PIN)
+                    },
                     lockoutUntilMs = sec.vaultLockoutUntilMs,
-                    onUnlock = { raw -> viewModel.unlockVault(raw) },
+                    onUnlock = { type, raw -> viewModel.unlockVault(raw, inputType = type) },
                     onCooldownExpired = { viewModel.secretVaultManager.refreshState() }
                 )
             }
 
             else -> {
                 // --- UNLOCKED SECRET VAULT ---
-                StudioPanelCard(accentBorder = StudioEmerald.copy(alpha = 0.5f)) {
+                StudioPanelCard(
+                    accentBorder = if (sec.isHiddenUnlocked) SignalAmber.copy(alpha = 0.6f)
+                    else StudioEmerald.copy(alpha = 0.5f)
+                ) {
                     StudioSectionHeader(
                         title = "Secret Vault",
-                        subtitle = "Protected by ${sec.vaultLockType?.label ?: "Lock"} • Hidden from Gallery & My Library",
+                        subtitle = if (sec.isHiddenUnlocked) {
+                            "Full access • Hidden Section unlocked below"
+                        } else {
+                            "Protected by ${sec.vaultLockType?.label ?: "Lock"} • Hidden from Gallery & My Library"
+                        },
                         trailing = {
                             StatusLedBadge(
-                                label = "UNLOCKED",
-                                color = StudioEmerald
+                                label = if (sec.isHiddenUnlocked) "HIDDEN OPEN" else "UNLOCKED",
+                                color = if (sec.isHiddenUnlocked) SignalAmber else StudioEmerald
                             )
                         }
                     )
@@ -204,19 +205,22 @@ fun SecretVaultScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { showChangeVaultVerify = true },
+                            onClick = {
+                                if (sec.isHiddenUnlocked) {
+                                    showLocksMenuDialog = true
+                                } else {
+                                    showChangeVaultVerify = true
+                                }
+                            },
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("vault_change_lock_button")
                         ) {
-                            Icon(Icons.Default.LockReset, contentDescription = "Change Lock", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.LockReset, contentDescription = "Lock Settings", modifier = Modifier.size(18.dp))
                         }
 
                         OutlinedButton(
-                            onClick = {
-                                showHiddenUnlockPad = false
-                                viewModel.lockVault()
-                            },
+                            onClick = { viewModel.lockVault() },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = BroadcastCrimson),
                             border = BorderStroke(1.dp, BroadcastCrimson.copy(alpha = 0.5f)),
                             modifier = Modifier
@@ -230,11 +234,15 @@ fun SecretVaultScreen(
                     }
                 }
 
-                // Protected Videos List inside Secret Vault
+                // Normal Secret Vault Videos List
                 StudioPanelCard {
                     StudioSectionHeader(
                         title = "Vault Videos (${vaultItems.size})",
-                        subtitle = "Tap Play, or move any video deeper into the Pattern-locked Hidden Section"
+                        subtitle = if (sec.isHiddenUnlocked) {
+                            "Tap Play, or tap Hide to move a video into the Hidden Section below"
+                        } else {
+                            "Stored privately inside your Secret Vault"
+                        }
                     )
                     if (vaultItems.isEmpty()) {
                         Column(
@@ -255,7 +263,7 @@ fun SecretVaultScreen(
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Tap Move Video above, or open the 3-dot menu on any video in My Library to lock it here.",
+                                text = "Tap Move Video above, or open the lock icon on any video in My Library to move it here.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -272,15 +280,9 @@ fun SecretVaultScreen(
                                 VaultMediaItemCard(
                                     entry = entry,
                                     isInHiddenSection = false,
+                                    canHideToSection = sec.isHiddenUnlocked,
                                     onPlay = { viewModel.openInAppPlayer(it) },
-                                    onMoveToHidden = { id ->
-                                        if (sec.isHiddenConfigured) {
-                                            viewModel.moveVaultMediaToHidden(id)
-                                        } else {
-                                            pendingHideDownloadId = id
-                                            showHiddenSetupDialog = true
-                                        }
-                                    },
+                                    onMoveToHidden = { id -> viewModel.moveVaultMediaToHidden(id) },
                                     onMoveBackToVault = {},
                                     onRestoreToLibrary = { id -> viewModel.restoreMediaFromVaultToLibrary(id) },
                                     onRename = { id, newTitle -> viewModel.renameDownloadedMedia(id, newTitle) },
@@ -291,55 +293,40 @@ fun SecretVaultScreen(
                     }
                 }
 
-                // --- INNER PATTERN-LOCKED HIDDEN SECTION ---
-                HiddenSectionCard(
-                    isConfigured = sec.isHiddenConfigured,
-                    isUnlocked = sec.isHiddenUnlocked,
-                    hiddenCount = hiddenCount,
-                    hiddenItems = hiddenItems,
-                    lockoutUntilMs = sec.hiddenLockoutUntilMs,
-                    showUnlockPad = showHiddenUnlockPad,
-                    hasVaultItemsToAdd = vaultItems.isNotEmpty(),
-                    onToggleUnlockPad = { showHiddenUnlockPad = !showHiddenUnlockPad },
-                    onSetupPattern = { showHiddenSetupDialog = true },
-                    onChangePattern = { showChangeHiddenVerify = true },
-                    onUnlockPattern = { pattern ->
-                        val res = viewModel.unlockHiddenSection(pattern)
-                        if (res is VaultAuthResult.Success) {
-                            showHiddenUnlockPad = false
-                        }
-                        res
-                    },
-                    onLockHidden = {
-                        showHiddenUnlockPad = false
-                        viewModel.lockHiddenSection()
-                    },
-                    onAddFromVault = { showAddToHiddenDialog = true },
-                    onPlay = { viewModel.openInAppPlayer(it) },
-                    onMoveBackToVault = { id -> viewModel.moveHiddenMediaToVault(id) },
-                    onRestoreToLibrary = { id -> viewModel.restoreMediaFromVaultToLibrary(id) },
-                    onRename = { id, newTitle -> viewModel.renameDownloadedMedia(id, newTitle) },
-                    onDelete = { id -> viewModel.deleteDownloadedMedia(id) },
-                    onCooldownExpired = { viewModel.secretVaultManager.refreshState() }
-                )
+                // Hidden Section ONLY appears when opened using the 2nd (Hidden Master) Password / Pattern!
+                if (sec.isHiddenUnlocked) {
+                    HiddenSectionUnlockedCard(
+                        hiddenLockType = sec.hiddenLockType ?: VaultLockType.PATTERN,
+                        hiddenItems = hiddenItems,
+                        hasVaultItemsToAdd = vaultItems.isNotEmpty(),
+                        onChangeLock = { showChangeHiddenVerify = true },
+                        onLockHidden = { viewModel.lockHiddenSection() },
+                        onAddFromVault = { showAddToHiddenDialog = true },
+                        onPlay = { viewModel.openInAppPlayer(it) },
+                        onMoveBackToVault = { id -> viewModel.moveHiddenMediaToVault(id) },
+                        onRestoreToLibrary = { id -> viewModel.restoreMediaFromVaultToLibrary(id) },
+                        onRename = { id, newTitle -> viewModel.renameDownloadedMedia(id, newTitle) },
+                        onDelete = { id -> viewModel.deleteDownloadedMedia(id) }
+                    )
+                }
             }
         }
 
         Spacer(Modifier.height(16.dp))
     }
 
-    // Set up Secret Vault Lock Dialog
+    // Set up / Change Primary Vault Lock (Password 1)
     if (showVaultSetupDialog) {
         VaultSetupDialog(
-            title = if (sec.isVaultConfigured) "Change Secret Vault Lock" else "Set Up Secret Vault",
-            subtitle = "Choose PIN, Password, or Pattern to protect your private videos.",
+            title = if (sec.isVaultConfigured) "Change Normal Vault Lock" else "Set Up Secret Vault",
+            subtitle = "Password 1 opens only the normal Secret Vault. Choose PIN, Password, or Pattern.",
             initialType = sec.vaultLockType ?: VaultLockType.PIN,
             onDismiss = { showVaultSetupDialog = false },
             onSave = { type, secret -> viewModel.setupOrUpdateVaultLock(type, secret) }
         )
     }
 
-    // Verify current Vault lock before changing it
+    // Verify current Vault lock before opening Lock Settings (Dual Password Manager)
     if (showChangeVaultVerify) {
         VerifyCredentialDialog(
             title = "Verify Current Vault Lock",
@@ -348,41 +335,52 @@ fun SecretVaultScreen(
             onVerify = { raw -> viewModel.secretVaultManager.verifyCurrentVaultCredential(raw) },
             onVerified = {
                 showChangeVaultVerify = false
+                showLocksMenuDialog = true
+            }
+        )
+    }
+
+    // Dual-Password Lock Settings Dialog (manage Lock 1 + Lock 2 cleanly without exposing Hidden Section on Lock 1 screen)
+    if (showLocksMenuDialog) {
+        DualLockSettingsDialog(
+            primaryType = sec.vaultLockType ?: VaultLockType.PIN,
+            isHiddenConfigured = sec.isHiddenConfigured,
+            hiddenType = sec.hiddenLockType,
+            onDismiss = { showLocksMenuDialog = false },
+            onChangePrimaryLock = {
+                showLocksMenuDialog = false
                 showVaultSetupDialog = true
-            }
-        )
-    }
-
-    // Set up / Change Inner Hidden Section Pattern Lock Dialog
-    if (showHiddenSetupDialog) {
-        HiddenPatternSetupDialog(
-            title = if (sec.isHiddenConfigured) "Change Hidden Pattern" else "Set Hidden Section Pattern",
-            subtitle = "This extra pattern locks the Hidden Section inside your Secret Vault.",
-            onDismiss = {
-                showHiddenSetupDialog = false
-                pendingHideDownloadId = null
             },
-            onSave = { pattern ->
-                val result = viewModel.setupOrUpdateHiddenPattern(pattern)
-                if (result is VaultAuthResult.Success) {
-                    pendingHideDownloadId?.let { id ->
-                        viewModel.moveVaultMediaToHidden(id)
-                        pendingHideDownloadId = null
-                    }
+            onConfigureHiddenLock = {
+                showLocksMenuDialog = false
+                if (sec.isHiddenConfigured && !sec.isHiddenUnlocked) {
+                    showChangeHiddenVerify = true
+                } else {
+                    showHiddenSetupDialog = true
                 }
-                result
             }
         )
     }
 
-    // Verify current Hidden Pattern before changing it
+    // Set up / Change Hidden Section Lock (Password 2 — Pattern, PIN, or Password)
+    if (showHiddenSetupDialog) {
+        VaultSetupDialog(
+            title = if (sec.isHiddenConfigured) "Change Hidden Lock" else "Set Hidden Section Lock",
+            subtitle = "Password 2 is entered on the Secret Vault lock screen to open the Vault and reveal the Hidden Section below.",
+            initialType = sec.hiddenLockType ?: VaultLockType.PATTERN,
+            onDismiss = { showHiddenSetupDialog = false },
+            onSave = { type, secret -> viewModel.setupOrUpdateHiddenLock(type, secret) }
+        )
+    }
+
+    // Verify current Hidden Lock before changing it
     if (showChangeHiddenVerify) {
         VerifyCredentialDialog(
-            title = "Verify Current Hidden Pattern",
-            lockType = VaultLockType.PATTERN,
+            title = "Verify Current Hidden Lock",
+            lockType = sec.hiddenLockType ?: VaultLockType.PATTERN,
             accentColor = SignalAmber,
             onDismiss = { showChangeHiddenVerify = false },
-            onVerify = { raw -> viewModel.secretVaultManager.verifyCurrentHiddenPattern(raw) },
+            onVerify = { raw -> viewModel.secretVaultManager.verifyCurrentHiddenCredential(raw) },
             onVerified = {
                 showChangeHiddenVerify = false
                 showHiddenSetupDialog = true
@@ -473,7 +471,7 @@ private fun VaultEmptyOnboardingCard(
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
                 )
                 Text(
-                    text = "Keep private downloaded videos behind a PIN, Password, or Pattern lock. Inside the vault, you can also lock an extra Pattern-protected Hidden Section.",
+                    text = "Keep private videos behind a PIN, Password, or Pattern. You can also set a second lock inside Settings to open a secret Hidden Section from the exact same lock screen.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -497,12 +495,14 @@ private fun VaultEmptyOnboardingCard(
 
 @Composable
 private fun VaultUnlockGateCard(
-    lockType: VaultLockType,
-    totalProtectedCount: Int,
+    entryLockTypes: List<VaultLockType>,
     lockoutUntilMs: Long,
-    onUnlock: (String) -> VaultAuthResult,
+    onUnlock: (VaultLockType, String) -> VaultAuthResult,
     onCooldownExpired: () -> Unit
 ) {
+    var activeType by remember(entryLockTypes) {
+        mutableStateOf(entryLockTypes.firstOrNull() ?: VaultLockType.PIN)
+    }
     var pinInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -511,8 +511,8 @@ private fun VaultUnlockGateCard(
     val now = System.currentTimeMillis()
     val isLockedOut = lockoutUntilMs > now
 
-    fun attemptUnlock(raw: String) {
-        when (val res = onUnlock(raw)) {
+    fun attemptUnlock(type: VaultLockType, raw: String) {
+        when (val res = onUnlock(type, raw)) {
             is VaultAuthResult.Success -> {
                 pinInput = ""
                 passwordInput = ""
@@ -523,7 +523,7 @@ private fun VaultUnlockGateCard(
                 pinInput = ""
                 passwordInput = ""
                 isError = true
-                errorMsg = "Wrong ${lockType.label.lowercase()}. ${res.remainingAttemptsBeforeCooldown} tries left."
+                errorMsg = "Wrong ${type.label.lowercase()}. ${res.remainingAttemptsBeforeCooldown} tries left."
             }
             is VaultAuthResult.LockedOut -> {
                 pinInput = ""
@@ -565,10 +565,50 @@ private fun VaultUnlockGateCard(
                 text = "Secret Vault is Locked",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
             )
+            // Never reveal actual protected file count on the lock screen
             StatusLedBadge(
-                label = if (totalProtectedCount > 0) "$totalProtectedCount PROTECTED" else lockType.label.uppercase(),
+                label = "LOCKED",
                 color = ElectricCyan
             )
+
+            // Only show compact type switcher if Lock 1 and Lock 2 use different input modes (e.g., PIN vs Pattern)
+            if (entryLockTypes.size > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    entryLockTypes.forEach { mode ->
+                        val icon = when (mode) {
+                            VaultLockType.PIN -> Icons.Default.Dialpad
+                            VaultLockType.PASSWORD -> Icons.Default.Password
+                            VaultLockType.PATTERN -> Icons.Default.GridOn
+                        }
+                        FilterChip(
+                            selected = activeType == mode,
+                            onClick = {
+                                activeType = mode
+                                pinInput = ""
+                                passwordInput = ""
+                                isError = false
+                                errorMsg = null
+                            },
+                            leadingIcon = {
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text(
+                                    when (mode) {
+                                        VaultLockType.PIN -> "PIN"
+                                        VaultLockType.PASSWORD -> "Password"
+                                        VaultLockType.PATTERN -> "Pattern"
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("vault_entry_mode_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+            }
 
             if (isLockedOut) {
                 CooldownTickerBanner(
@@ -586,7 +626,7 @@ private fun VaultUnlockGateCard(
                 )
             }
 
-            when (lockType) {
+            when (activeType) {
                 VaultLockType.PIN -> PinLockPad(
                     pin = pinInput,
                     onPinChange = {
@@ -594,7 +634,7 @@ private fun VaultUnlockGateCard(
                         isError = false
                         errorMsg = null
                     },
-                    onSubmit = { attemptUnlock(it) },
+                    onSubmit = { attemptUnlock(VaultLockType.PIN, it) },
                     enabled = !isLockedOut,
                     isError = isError
                 )
@@ -605,20 +645,20 @@ private fun VaultUnlockGateCard(
                         isError = false
                         errorMsg = null
                     },
-                    onSubmit = { attemptUnlock(it) },
+                    onSubmit = { attemptUnlock(VaultLockType.PASSWORD, it) },
                     enabled = !isLockedOut,
                     isError = isError
                 )
                 VaultLockType.PATTERN -> {
                     Text(
-                        text = "Draw your vault pattern to unlock",
+                        text = "Draw your pattern to unlock",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     PatternLockPad(
                         enabled = !isLockedOut,
                         isError = isError,
-                        onPatternComplete = { attemptUnlock(it) }
+                        onPatternComplete = { attemptUnlock(VaultLockType.PATTERN, it) }
                     )
                 }
             }
@@ -627,229 +667,92 @@ private fun VaultUnlockGateCard(
 }
 
 @Composable
-private fun HiddenSectionCard(
-    isConfigured: Boolean,
-    isUnlocked: Boolean,
-    hiddenCount: Int,
+private fun HiddenSectionUnlockedCard(
+    hiddenLockType: VaultLockType,
     hiddenItems: List<DownloadHistoryEntity>,
-    lockoutUntilMs: Long,
-    showUnlockPad: Boolean,
     hasVaultItemsToAdd: Boolean,
-    onToggleUnlockPad: () -> Unit,
-    onSetupPattern: () -> Unit,
-    onChangePattern: () -> Unit,
-    onUnlockPattern: (String) -> VaultAuthResult,
+    onChangeLock: () -> Unit,
     onLockHidden: () -> Unit,
     onAddFromVault: () -> Unit,
     onPlay: (DownloadHistoryEntity) -> Unit,
     onMoveBackToVault: (String) -> Unit,
     onRestoreToLibrary: (String) -> Unit,
     onRename: (String, String) -> Unit,
-    onDelete: (String) -> Unit,
-    onCooldownExpired: () -> Unit
+    onDelete: (String) -> Unit
 ) {
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var isError by remember { mutableStateOf(false) }
-    val isLockedOut = lockoutUntilMs > System.currentTimeMillis()
-
-    StudioPanelCard(
-        accentBorder = if (isUnlocked) SignalAmber.copy(alpha = 0.75f) else SignalAmber.copy(alpha = 0.38f)
-    ) {
+    StudioPanelCard(accentBorder = SignalAmber.copy(alpha = 0.78f)) {
         StudioSectionHeader(
-            title = "Hidden Section",
-            subtitle = when {
-                !isConfigured -> "Add a second Pattern Lock for extra-private videos"
-                isUnlocked -> "$hiddenCount video(s) unlocked inside Hidden Section"
-                else -> "$hiddenCount video(s) hidden • Pattern protected"
-            },
+            title = "Hidden Section (${hiddenItems.size})",
+            subtitle = "Unlocked with ${hiddenLockType.label} • Invisible under normal Vault lock",
             trailing = {
                 StatusLedBadge(
-                    label = when {
-                        !isConfigured -> "SET PATTERN"
-                        isUnlocked -> "OPEN"
-                        else -> "LOCKED"
-                    },
-                    color = if (isUnlocked) StudioEmerald else SignalAmber
+                    label = "OPEN",
+                    color = SignalAmber
                 )
             }
         )
 
-        when {
-            !isConfigured -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.VisibilityOff,
-                        contentDescription = null,
-                        tint = SignalAmber,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Text(
-                        text = "Create a separate 3×3 Pattern Lock inside your Secret Vault to hide selected videos out of sight.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Button(
-                    onClick = onSetupPattern,
-                    colors = ButtonDefaults.buttonColors(containerColor = SignalAmber, contentColor = Color(0xFF1F1402)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("hidden_setup_pattern_button")
-                ) {
-                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Set Hidden Pattern")
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onAddFromVault,
+                enabled = hasVaultItemsToAdd,
+                colors = ButtonDefaults.buttonColors(containerColor = SignalAmber, contentColor = Color(0xFF1F1402)),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("hidden_add_from_vault_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Hide Video")
             }
-
-            !isUnlocked -> {
-                Button(
-                    onClick = onToggleUnlockPad,
-                    colors = ButtonDefaults.buttonColors(containerColor = SignalAmber, contentColor = Color(0xFF1F1402)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("hidden_toggle_unlock_button")
-                ) {
-                    Icon(
-                        imageVector = if (showUnlockPad) Icons.Default.VisibilityOff else Icons.Default.LockOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (showUnlockPad) "Hide Pattern Pad" else "Unlock Hidden Section")
-                }
-
-                AnimatedVisibility(
-                    visible = showUnlockPad,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (isLockedOut) {
-                            CooldownTickerBanner(
-                                lockoutUntilMs = lockoutUntilMs,
-                                onExpired = onCooldownExpired
-                            )
-                        }
-                        Text(
-                            text = "Draw your Hidden Section pattern",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SignalAmber
-                        )
-                        PatternLockPad(
-                            accentColor = SignalAmber,
-                            enabled = !isLockedOut,
-                            isError = isError,
-                            onPatternComplete = { raw ->
-                                when (val res = onUnlockPattern(raw)) {
-                                    is VaultAuthResult.Success -> {
-                                        isError = false
-                                        errorMsg = null
-                                    }
-                                    is VaultAuthResult.WrongCredential -> {
-                                        isError = true
-                                        errorMsg = "Wrong pattern. ${res.remainingAttemptsBeforeCooldown} tries left."
-                                    }
-                                    is VaultAuthResult.LockedOut -> {
-                                        isError = true
-                                        errorMsg = null
-                                    }
-                                    is VaultAuthResult.ValidationError -> {
-                                        isError = true
-                                        errorMsg = res.message
-                                    }
-                                    is VaultAuthResult.NotConfigured -> {}
-                                }
-                            }
-                        )
-                        if (!errorMsg.isNullOrBlank()) {
-                            Text(
-                                text = errorMsg!!,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = BroadcastCrimson,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
+            OutlinedButton(
+                onClick = onChangeLock,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("hidden_change_pattern_button")
+            ) {
+                Icon(Icons.Default.LockReset, contentDescription = "Change Hidden Lock", modifier = Modifier.size(18.dp))
             }
+            OutlinedButton(
+                onClick = onLockHidden,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = BroadcastCrimson),
+                border = BorderStroke(1.dp, BroadcastCrimson.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("hidden_lock_now_button")
+            ) {
+                Icon(Icons.Default.VisibilityOff, contentDescription = "Hide Section Again", modifier = Modifier.size(18.dp))
+            }
+        }
 
-            else -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onAddFromVault,
-                        enabled = hasVaultItemsToAdd,
-                        colors = ButtonDefaults.buttonColors(containerColor = SignalAmber, contentColor = Color(0xFF1F1402)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("hidden_add_from_vault_button")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Hide Video")
-                    }
-                    OutlinedButton(
-                        onClick = onChangePattern,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("hidden_change_pattern_button")
-                    ) {
-                        Icon(Icons.Default.LockReset, contentDescription = "Change Pattern", modifier = Modifier.size(18.dp))
-                    }
-                    OutlinedButton(
-                        onClick = onLockHidden,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BroadcastCrimson),
-                        border = BorderStroke(1.dp, BroadcastCrimson.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("hidden_lock_now_button")
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = "Lock Hidden Section", modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                if (hiddenItems.isEmpty()) {
-                    Text(
-                        text = "No videos hidden here yet. Tap Hide Video above or use the menu on any Vault video.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
+        if (hiddenItems.isEmpty()) {
+            Text(
+                text = "No videos hidden here yet. Tap Hide Video above or tap Hide on any Vault video.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                hiddenItems.forEach { entry ->
+                    VaultMediaItemCard(
+                        entry = entry,
+                        isInHiddenSection = true,
+                        canHideToSection = false,
+                        onPlay = onPlay,
+                        onMoveToHidden = {},
+                        onMoveBackToVault = onMoveBackToVault,
+                        onRestoreToLibrary = onRestoreToLibrary,
+                        onRename = onRename,
+                        onDelete = onDelete
                     )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        hiddenItems.forEach { entry ->
-                            VaultMediaItemCard(
-                                entry = entry,
-                                isInHiddenSection = true,
-                                onPlay = onPlay,
-                                onMoveToHidden = {},
-                                onMoveBackToVault = onMoveBackToVault,
-                                onRestoreToLibrary = onRestoreToLibrary,
-                                onRename = onRename,
-                                onDelete = onDelete
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -857,9 +760,95 @@ private fun HiddenSectionCard(
 }
 
 @Composable
+private fun DualLockSettingsDialog(
+    primaryType: VaultLockType,
+    isHiddenConfigured: Boolean,
+    hiddenType: VaultLockType?,
+    onDismiss: () -> Unit,
+    onChangePrimaryLock: () -> Unit,
+    onConfigureHiddenLock: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Secret Vault Locks") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onChangePrimaryLock() }
+                        .testTag("locks_menu_primary")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = ElectricCyan)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Password 1 • Normal Vault",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "${primaryType.label} — Opens Secret Vault only",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onConfigureHiddenLock() }
+                        .testTag("locks_menu_hidden")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = SignalAmber)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isHiddenConfigured) "Password 2 • Hidden Section" else "Set Password 2 • Hidden Section",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = if (isHiddenConfigured && hiddenType != null) {
+                                    "${hiddenType.label} — Opens Vault & reveals Hidden Section"
+                                } else {
+                                    "Enter this 2nd lock on the Vault screen to reveal Hidden Section"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
+}
+
+@Composable
 private fun VaultMediaItemCard(
     entry: DownloadHistoryEntity,
     isInHiddenSection: Boolean,
+    canHideToSection: Boolean,
     onPlay: (DownloadHistoryEntity) -> Unit,
     onMoveToHidden: (String) -> Unit,
     onMoveBackToVault: (String) -> Unit,
@@ -971,7 +960,7 @@ private fun VaultMediaItemCard(
                         Text("Play")
                     }
 
-                    if (!isInHiddenSection) {
+                    if (!isInHiddenSection && canHideToSection) {
                         OutlinedButton(
                             onClick = { onMoveToHidden(entry.downloadId) },
                             modifier = Modifier
@@ -982,7 +971,7 @@ private fun VaultMediaItemCard(
                             Spacer(Modifier.width(4.dp))
                             Text("Hide")
                         }
-                    } else {
+                    } else if (isInHiddenSection) {
                         OutlinedButton(
                             onClick = { onMoveBackToVault(entry.downloadId) },
                             modifier = Modifier

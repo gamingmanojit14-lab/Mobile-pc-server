@@ -59,9 +59,6 @@ fun PersonalMediaLibraryScreen(
 ) {
     val libraryItems by viewModel.personalMediaLibrary.collectAsStateWithLifecycle()
     val storageStats by viewModel.libraryStorageStats.collectAsStateWithLifecycle()
-    val vaultCount by viewModel.vaultCount.collectAsStateWithLifecycle()
-    val hiddenCount by viewModel.hiddenCount.collectAsStateWithLifecycle()
-    val totalProtected = vaultCount + hiddenCount
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedModeFilter by remember { mutableStateOf<String?>(null) }
@@ -179,10 +176,7 @@ fun PersonalMediaLibraryScreen(
             ) {
                 Icon(Icons.Default.Lock, contentDescription = "Open Secret Vault", modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(
-                    if (totalProtected > 0) "Open Secret Vault ($totalProtected protected)"
-                    else "Open Secret Vault"
-                )
+                Text("Open Secret Vault")
             }
         }
 

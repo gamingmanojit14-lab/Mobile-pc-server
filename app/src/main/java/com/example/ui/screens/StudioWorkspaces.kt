@@ -113,11 +113,8 @@ fun DownloaderWorkspaceScreen(
     onSubTabConsumed: () -> Unit = {}
 ) {
     val downloads by viewModel.downloadHistory.collectAsStateWithLifecycle()
-    val vaultCount by viewModel.vaultCount.collectAsStateWithLifecycle()
-    val hiddenCount by viewModel.hiddenCount.collectAsStateWithLifecycle()
     val pendingVaultMoveId by viewModel.pendingVaultMoveDownloadId.collectAsStateWithLifecycle()
     val activeDownloads = downloads.count { it.status.uppercase() in listOf("DOWNLOADING", "QUEUED", "STARTING") }
-    val protectedTotal = vaultCount + hiddenCount
     var activeTab by rememberSaveable { mutableStateOf("download") }
 
     LaunchedEffect(requestedSubTab) {
@@ -144,7 +141,7 @@ fun DownloaderWorkspaceScreen(
             id = "vault",
             label = "Secret Vault",
             icon = Icons.Default.Lock,
-            badgeText = if (protectedTotal > 0) protectedTotal.toString() else null
+            badgeText = "12"
         )
     )
 

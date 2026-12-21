@@ -2011,7 +2011,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return result
     }
 
-    fun unlockVault(rawSecret: String): VaultAuthResult = secretVaultManager.unlockVault(rawSecret)
+    fun unlockVault(rawSecret: String, inputType: VaultLockType? = null): VaultAuthResult =
+        secretVaultManager.unlockVault(rawSecret, inputType)
 
     fun lockVault() {
         secretVaultManager.lockAll()
@@ -2021,13 +2022,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setupOrUpdateHiddenPattern(rawPattern: String): VaultAuthResult {
-        val result = secretVaultManager.setupOrUpdateHiddenPattern(rawPattern, unlockImmediately = true)
+    fun setupOrUpdateHiddenLock(type: VaultLockType, rawSecret: String): VaultAuthResult {
+        val result = secretVaultManager.setupOrUpdateHiddenLock(type, rawSecret, unlockImmediately = true)
         if (result is VaultAuthResult.Success) {
-            showBanner("Hidden Section pattern lock saved.")
+            showBanner("Hidden Section lock saved (${type.label}). Enter it at the Vault lock screen to reveal hidden videos.")
         }
         return result
     }
+
+    fun setupOrUpdateHiddenPattern(rawPattern: String): VaultAuthResult =
+        setupOrUpdateHiddenLock(VaultLockType.PATTERN, rawPattern)
 
     fun unlockHiddenSection(rawPattern: String): VaultAuthResult =
         secretVaultManager.unlockHiddenSection(rawPattern)
