@@ -141,7 +141,7 @@ fun DownloaderWorkspaceScreen(
             id = "vault",
             label = "Secret Vault",
             icon = Icons.Default.Lock,
-            badgeText = "12"
+            badgeText = null
         )
     )
 

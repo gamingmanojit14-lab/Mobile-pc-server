@@ -237,7 +237,7 @@ fun SecretVaultScreen(
                 // Normal Secret Vault Videos List
                 StudioPanelCard {
                     StudioSectionHeader(
-                        title = "Vault Videos (${vaultItems.size})",
+                        title = "Vault Videos",
                         subtitle = if (sec.isHiddenUnlocked) {
                             "Tap Play, or tap Hide to move a video into the Hidden Section below"
                         } else {
@@ -682,7 +682,7 @@ private fun HiddenSectionUnlockedCard(
 ) {
     StudioPanelCard(accentBorder = SignalAmber.copy(alpha = 0.78f)) {
         StudioSectionHeader(
-            title = "Hidden Section (${hiddenItems.size})",
+            title = "Hidden Section",
             subtitle = "Unlocked with ${hiddenLockType.label} • Invisible under normal Vault lock",
             trailing = {
                 StatusLedBadge(
