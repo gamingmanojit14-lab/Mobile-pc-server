@@ -36,6 +36,8 @@ data class VaultSecuritySnapshot(
     val isVaultUnlocked: Boolean = false,
     val vaultFailedAttempts: Int = 0,
     val vaultLockoutUntilMs: Long = 0L,
+    val isHardLocked: Boolean = false,
+    val isFaceIdConfigured: Boolean = false,
     val isHiddenConfigured: Boolean = false,
     val hiddenLockType: VaultLockType? = null,
     val isHiddenUnlocked: Boolean = false,
@@ -61,6 +63,7 @@ sealed interface VaultAuthResult {
     data object Success : VaultAuthResult
     data class WrongCredential(val remainingAttemptsBeforeCooldown: Int) : VaultAuthResult
     data class LockedOut(val remainingSeconds: Int) : VaultAuthResult
+    data object HardLocked : VaultAuthResult
     data object NotConfigured : VaultAuthResult
     data class ValidationError(val message: String) : VaultAuthResult
 }
@@ -129,7 +132,8 @@ class SecretVaultManager(
         val saltBase64: String,
         val hashBase64: String,
         val failedAttempts: Int = 0,
-        val lockoutUntilMs: Long = 0L
+        val lockoutUntilMs: Long = 0L,
+        val hardLocked: Boolean = false
     ) {
         fun toJson(): String = JSONObject().apply {
             put("type", type.name)
@@ -139,6 +143,7 @@ class SecretVaultManager(
             put("hash", hashBase64)
             put("fails", failedAttempts)
             put("lockUntil", lockoutUntilMs)
+            put("hardLocked", hardLocked)
         }.toString()
 
         companion object {
@@ -153,7 +158,8 @@ class SecretVaultManager(
                         saltBase64 = obj.getString("salt"),
                         hashBase64 = obj.getString("hash"),
                         failedAttempts = obj.optInt("fails", 0),
-                        lockoutUntilMs = obj.optLong("lockUntil", 0L)
+                        lockoutUntilMs = obj.optLong("lockUntil", 0L),
+                        hardLocked = obj.optBoolean("hardLocked", false)
                     )
                 }.getOrNull()
             }
@@ -165,22 +171,56 @@ class SecretVaultManager(
 
     private fun readVaultCredential(): StoredCredential? = StoredCredential.fromJson(store.readRecord(KEY_VAULT))
     private fun readHiddenCredential(): StoredCredential? = StoredCredential.fromJson(store.readRecord(KEY_HIDDEN))
+    fun readFaceIdTemplate(): FaceIdTemplate? = FaceIdTemplate.fromJson(store.readRecord(KEY_FACE_ID))
 
     private fun buildSnapshot(vaultUnlocked: Boolean, hiddenUnlocked: Boolean): VaultSecuritySnapshot {
         val vaultCred = readVaultCredential()
         val hiddenCred = readHiddenCredential()
+        val faceTemplate = readFaceIdTemplate()
+        val isHardLocked = (vaultCred?.hardLocked == true) && faceTemplate != null
         return VaultSecuritySnapshot(
             isVaultConfigured = vaultCred != null,
             vaultLockType = vaultCred?.type,
-            isVaultUnlocked = vaultCred != null && vaultUnlocked,
+            isVaultUnlocked = vaultCred != null && !isHardLocked && vaultUnlocked,
             vaultFailedAttempts = vaultCred?.failedAttempts ?: 0,
             vaultLockoutUntilMs = vaultCred?.lockoutUntilMs ?: 0L,
+            isHardLocked = isHardLocked,
+            isFaceIdConfigured = faceTemplate != null,
             isHiddenConfigured = hiddenCred != null,
             hiddenLockType = hiddenCred?.type,
-            isHiddenUnlocked = vaultCred != null && vaultUnlocked && hiddenCred != null && hiddenUnlocked,
+            isHiddenUnlocked = vaultCred != null && !isHardLocked && vaultUnlocked && hiddenCred != null && hiddenUnlocked,
             hiddenFailedAttempts = hiddenCred?.failedAttempts ?: 0,
             hiddenLockoutUntilMs = hiddenCred?.lockoutUntilMs ?: 0L
         )
+    }
+
+    fun saveFaceIdTemplate(template: FaceIdTemplate) {
+        store.writeRecord(KEY_FACE_ID, template.toJson())
+        refreshState()
+    }
+
+    fun removeFaceIdTemplate() {
+        store.writeRecord(KEY_FACE_ID, null)
+        val vaultCred = readVaultCredential()
+        if (vaultCred?.hardLocked == true) {
+            store.writeRecord(KEY_VAULT, vaultCred.copy(hardLocked = false, failedAttempts = 0, lockoutUntilMs = 0L).toJson())
+        }
+        refreshState()
+    }
+
+    /**
+     * Clears hard-lock state and unlocks the normal Secret Vault after a verified native Face ID scan.
+     * Hidden Section remains securely locked until Password 2 is provided.
+     */
+    fun unlockVaultByFaceId(): VaultAuthResult {
+        val vaultCred = readVaultCredential() ?: return VaultAuthResult.NotConfigured
+        if (readFaceIdTemplate() == null) return VaultAuthResult.NotConfigured
+        store.writeRecord(
+            KEY_VAULT,
+            vaultCred.copy(failedAttempts = 0, lockoutUntilMs = 0L, hardLocked = false).toJson()
+        )
+        _state.value = buildSnapshot(vaultUnlocked = true, hiddenUnlocked = false)
+        return VaultAuthResult.Success
     }
 
     fun refreshState() {
@@ -243,6 +283,14 @@ class SecretVaultManager(
     fun unlockVault(rawSecret: String, inputType: VaultLockType? = null): VaultAuthResult {
         val vaultCred = readVaultCredential() ?: return VaultAuthResult.NotConfigured
         val hiddenCred = readHiddenCredential()
+        val hasFaceId = readFaceIdTemplate() != null
+
+        // If 4 wrong attempts were exhausted and Face ID is enrolled, block all passcode tries until Face ID passes.
+        if (vaultCred.hardLocked && hasFaceId) {
+            refreshState()
+            return VaultAuthResult.HardLocked
+        }
+
         val now = clockMs()
         if (vaultCred.lockoutUntilMs > now) {
             val remainingSec = ((vaultCred.lockoutUntilMs - now + 999L) / 1000L).toInt()
@@ -254,8 +302,8 @@ class SecretVaultManager(
         if (hiddenCred != null && (inputType == null || hiddenCred.type == inputType)) {
             val hiddenCandidate = normalizeSecret(hiddenCred.type, rawSecret)
             if (verifyCredential(hiddenCred, hiddenCandidate)) {
-                store.writeRecord(KEY_VAULT, vaultCred.copy(failedAttempts = 0, lockoutUntilMs = 0L).toJson())
-                store.writeRecord(KEY_HIDDEN, hiddenCred.copy(failedAttempts = 0, lockoutUntilMs = 0L).toJson())
+                store.writeRecord(KEY_VAULT, vaultCred.copy(failedAttempts = 0, lockoutUntilMs = 0L, hardLocked = false).toJson())
+                store.writeRecord(KEY_HIDDEN, hiddenCred.copy(failedAttempts = 0, lockoutUntilMs = 0L, hardLocked = false).toJson())
                 _state.value = buildSnapshot(vaultUnlocked = true, hiddenUnlocked = true)
                 return VaultAuthResult.Success
             }
@@ -265,25 +313,35 @@ class SecretVaultManager(
         if (inputType == null || vaultCred.type == inputType) {
             val vaultCandidate = normalizeSecret(vaultCred.type, rawSecret)
             if (verifyCredential(vaultCred, vaultCandidate)) {
-                store.writeRecord(KEY_VAULT, vaultCred.copy(failedAttempts = 0, lockoutUntilMs = 0L).toJson())
+                store.writeRecord(KEY_VAULT, vaultCred.copy(failedAttempts = 0, lockoutUntilMs = 0L, hardLocked = false).toJson())
                 _state.value = buildSnapshot(vaultUnlocked = true, hiddenUnlocked = false)
                 return VaultAuthResult.Success
             }
         }
 
         val newFails = vaultCred.failedAttempts + 1
-        val lockUntil = if (newFails >= MAX_FAILED_ATTEMPTS) now + LOCKOUT_DURATION_MS else 0L
-        val updated = vaultCred.copy(
-            failedAttempts = if (lockUntil > 0L) 0 else newFails,
-            lockoutUntilMs = lockUntil
-        )
-        store.writeRecord(KEY_VAULT, updated.toJson())
-        refreshState()
-        return if (lockUntil > 0L) {
-            VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
-        } else {
-            VaultAuthResult.WrongCredential((MAX_FAILED_ATTEMPTS - newFails).coerceAtLeast(0))
+        if (newFails >= MAX_FAILED_ATTEMPTS) {
+            if (hasFaceId) {
+                store.writeRecord(
+                    KEY_VAULT,
+                    vaultCred.copy(failedAttempts = MAX_FAILED_ATTEMPTS, lockoutUntilMs = 0L, hardLocked = true).toJson()
+                )
+                refreshState()
+                return VaultAuthResult.HardLocked
+            } else {
+                val lockUntil = now + LOCKOUT_DURATION_MS
+                store.writeRecord(
+                    KEY_VAULT,
+                    vaultCred.copy(failedAttempts = 0, lockoutUntilMs = lockUntil, hardLocked = false).toJson()
+                )
+                refreshState()
+                return VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+            }
         }
+
+        store.writeRecord(KEY_VAULT, vaultCred.copy(failedAttempts = newFails, lockoutUntilMs = 0L, hardLocked = false).toJson())
+        refreshState()
+        return VaultAuthResult.WrongCredential((MAX_FAILED_ATTEMPTS - newFails).coerceAtLeast(0))
     }
 
     fun unlockHiddenSection(rawSecret: String): VaultAuthResult {
@@ -420,12 +478,13 @@ class SecretVaultManager(
     companion object {
         private const val KEY_VAULT = "vault_credential_v1"
         private const val KEY_HIDDEN = "hidden_credential_v1"
+        private const val KEY_FACE_ID = "vault_face_id_template_v1"
         private const val ALG_SHA256 = "PBKDF2WithHmacSHA256"
         private const val ALG_SHA1 = "PBKDF2WithHmacSHA1"
         private const val DEFAULT_PBKDF2_ITERATIONS = 65_536
         private const val SALT_BYTES = 16
         private const val KEY_LENGTH_BITS = 256
-        const val MAX_FAILED_ATTEMPTS = 5
+        const val MAX_FAILED_ATTEMPTS = 4
         const val LOCKOUT_DURATION_MS = 30_000L
         const val MIN_PATTERN_NODES = 4
 

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
@@ -83,6 +84,8 @@ import com.example.security.VaultAuthResult
 import com.example.security.VaultLockType
 import com.example.ui.components.CooldownTickerBanner
 import com.example.ui.components.DeleteMediaConfirmDialog
+import com.example.ui.components.FaceIdScanMode
+import com.example.ui.components.FaceIdScannerDialog
 import com.example.ui.components.PasswordLockInput
 import com.example.ui.components.PatternLockPad
 import com.example.ui.components.PinLockPad
@@ -120,6 +123,9 @@ fun SecretVaultScreen(
     var showChangeHiddenVerify by remember { mutableStateOf(false) }
     var showAddFromLibraryDialog by remember { mutableStateOf(false) }
     var showAddToHiddenDialog by remember { mutableStateOf(false) }
+    var showFaceIdEnrollDialog by remember { mutableStateOf(false) }
+    var showFaceIdVerifyDialog by remember { mutableStateOf(false) }
+    var faceIdEnrollSkipLabel by remember { mutableStateOf<String?>(null) }
 
     // Protect vault content from screenshots and Recents preview thumbnails
     DisposableEffect(context) {
@@ -152,6 +158,12 @@ fun SecretVaultScreen(
             !sec.isVaultConfigured -> {
                 VaultEmptyOnboardingCard(
                     onSetupClick = { showVaultSetupDialog = true }
+                )
+            }
+
+            sec.isHardLocked && sec.isFaceIdConfigured -> {
+                VaultHardLockedCard(
+                    onVerifyFaceId = { showFaceIdVerifyDialog = true }
                 )
             }
 
@@ -322,7 +334,16 @@ fun SecretVaultScreen(
             subtitle = "Password 1 opens only the normal Secret Vault. Choose PIN, Password, or Pattern.",
             initialType = sec.vaultLockType ?: VaultLockType.PIN,
             onDismiss = { showVaultSetupDialog = false },
-            onSave = { type, secret -> viewModel.setupOrUpdateVaultLock(type, secret) }
+            onSave = { type, secret ->
+                val wasUnconfigured = !sec.isVaultConfigured
+                val result = viewModel.setupOrUpdateVaultLock(type, secret)
+                if (wasUnconfigured && result is VaultAuthResult.Success && !viewModel.vaultSecurityState.value.isFaceIdConfigured) {
+                    showVaultSetupDialog = false
+                    faceIdEnrollSkipLabel = "Skip for now"
+                    showFaceIdEnrollDialog = true
+                }
+                result
+            }
         )
     }
 
@@ -340,12 +361,13 @@ fun SecretVaultScreen(
         )
     }
 
-    // Dual-Password Lock Settings Dialog (manage Lock 1 + Lock 2 cleanly without exposing Hidden Section on Lock 1 screen)
+    // Dual-Password Lock Settings Dialog (manage Lock 1 + Lock 2 + Custom Face ID Recovery)
     if (showLocksMenuDialog) {
         DualLockSettingsDialog(
             primaryType = sec.vaultLockType ?: VaultLockType.PIN,
             isHiddenConfigured = sec.isHiddenConfigured,
             hiddenType = sec.hiddenLockType,
+            isFaceIdConfigured = sec.isFaceIdConfigured,
             onDismiss = { showLocksMenuDialog = false },
             onChangePrimaryLock = {
                 showLocksMenuDialog = false
@@ -358,6 +380,14 @@ fun SecretVaultScreen(
                 } else {
                     showHiddenSetupDialog = true
                 }
+            },
+            onConfigureFaceId = {
+                showLocksMenuDialog = false
+                faceIdEnrollSkipLabel = null
+                showFaceIdEnrollDialog = true
+            },
+            onRemoveFaceId = {
+                viewModel.removeFaceIdTemplate()
             }
         )
     }
@@ -416,6 +446,37 @@ fun SecretVaultScreen(
             onPick = { entry ->
                 viewModel.moveVaultMediaToHidden(entry.downloadId)
                 showAddToHiddenDialog = false
+            }
+        )
+    }
+
+    // Native mobile-style circular Face ID enrollment scanner
+    if (showFaceIdEnrollDialog) {
+        FaceIdScannerDialog(
+            mode = FaceIdScanMode.ENROLL,
+            skipLabel = faceIdEnrollSkipLabel,
+            onDismiss = {
+                showFaceIdEnrollDialog = false
+                faceIdEnrollSkipLabel = null
+            },
+            onEnrolled = { template ->
+                viewModel.saveFaceIdTemplate(template)
+                showFaceIdEnrollDialog = false
+                faceIdEnrollSkipLabel = null
+            }
+        )
+    }
+
+    // Native mobile-style circular Face ID verification scanner (only recovery path after 4 wrong tries)
+    if (showFaceIdVerifyDialog) {
+        val template = remember { viewModel.secretVaultManager.readFaceIdTemplate() }
+        FaceIdScannerDialog(
+            mode = FaceIdScanMode.VERIFY,
+            enrolledTemplate = template,
+            onDismiss = { showFaceIdVerifyDialog = false },
+            onVerified = {
+                viewModel.unlockVaultByFaceId()
+                showFaceIdVerifyDialog = false
             }
         )
     }
@@ -526,6 +587,12 @@ private fun VaultUnlockGateCard(
                 errorMsg = "Wrong ${type.label.lowercase()}. ${res.remainingAttemptsBeforeCooldown} tries left."
             }
             is VaultAuthResult.LockedOut -> {
+                pinInput = ""
+                passwordInput = ""
+                isError = true
+                errorMsg = null
+            }
+            is VaultAuthResult.HardLocked -> {
                 pinInput = ""
                 passwordInput = ""
                 isError = true
@@ -667,6 +734,94 @@ private fun VaultUnlockGateCard(
 }
 
 @Composable
+private fun VaultHardLockedCard(
+    onVerifyFaceId: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vault_hard_locked_card"),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, BroadcastCrimson.copy(alpha = 0.65f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            BroadcastCrimson.copy(alpha = 0.14f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(24.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = BroadcastCrimson.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, BroadcastCrimson.copy(alpha = 0.55f)),
+                    modifier = Modifier.size(68.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = "Secret Vault Locked",
+                            tint = BroadcastCrimson,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "Secret Vault Locked",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    textAlign = TextAlign.Center
+                )
+                StatusLedBadge(
+                    label = "SECURITY LOCKED",
+                    color = BroadcastCrimson
+                )
+                Text(
+                    text = "4 wrong attempts detected. Verify your face to unlock your Secret Vault.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = onVerifyFaceId,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricCyan,
+                        contentColor = Color(0xFF04141C)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("vault_verify_face_id_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Face,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Verify by Your Face ID",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HiddenSectionUnlockedCard(
     hiddenLockType: VaultLockType,
     hiddenItems: List<DownloadHistoryEntity>,
@@ -764,9 +919,12 @@ private fun DualLockSettingsDialog(
     primaryType: VaultLockType,
     isHiddenConfigured: Boolean,
     hiddenType: VaultLockType?,
+    isFaceIdConfigured: Boolean,
     onDismiss: () -> Unit,
     onChangePrimaryLock: () -> Unit,
-    onConfigureHiddenLock: () -> Unit
+    onConfigureHiddenLock: () -> Unit,
+    onConfigureFaceId: () -> Unit,
+    onRemoveFaceId: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -833,6 +991,67 @@ private fun DualLockSettingsDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isFaceIdConfigured) StudioEmerald.copy(alpha = 0.5f) else ElectricCyan.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onConfigureFaceId() }
+                        .testTag("locks_menu_face_id")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Face,
+                                contentDescription = null,
+                                tint = if (isFaceIdConfigured) StudioEmerald else ElectricCyan
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Custom Face ID Recovery",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = if (isFaceIdConfigured) {
+                                        "Configured • Unlocks Vault after 4 wrong tries"
+                                    } else {
+                                        "Not Set • Scan your face for 4-attempt recovery"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isFaceIdConfigured) StudioEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (isFaceIdConfigured) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = onRemoveFaceId,
+                                    modifier = Modifier.testTag("locks_menu_face_id_remove")
+                                ) {
+                                    Text(
+                                        text = "Remove",
+                                        color = BroadcastCrimson,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
                         }
                     }
                 }

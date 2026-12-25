@@ -2014,6 +2014,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun unlockVault(rawSecret: String, inputType: VaultLockType? = null): VaultAuthResult =
         secretVaultManager.unlockVault(rawSecret, inputType)
 
+    fun saveFaceIdTemplate(template: com.example.security.FaceIdTemplate) {
+        secretVaultManager.saveFaceIdTemplate(template)
+        showBanner("Custom Face ID saved for Secret Vault recovery.")
+    }
+
+    fun removeFaceIdTemplate() {
+        secretVaultManager.removeFaceIdTemplate()
+        showBanner("Custom Face ID removed.")
+    }
+
+    fun unlockVaultByFaceId(): VaultAuthResult {
+        val result = secretVaultManager.unlockVaultByFaceId()
+        if (result is VaultAuthResult.Success) {
+            showBanner("Face ID verified. Secret Vault unlocked.")
+        }
+        return result
+    }
+
     fun lockVault() {
         secretVaultManager.lockAll()
         val currentPlaying = _activePlayerEntry.value

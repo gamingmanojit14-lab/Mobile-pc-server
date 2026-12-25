@@ -605,6 +605,7 @@ fun VaultSetupDialog(
                 is VaultAuthResult.ValidationError -> errorMsg = res.message
                 is VaultAuthResult.WrongCredential -> errorMsg = "Could not verify lock."
                 is VaultAuthResult.LockedOut -> errorMsg = "Locked out for ${res.remainingSeconds}s."
+                is VaultAuthResult.HardLocked -> errorMsg = "Vault locked. Verify by your Face ID."
                 is VaultAuthResult.NotConfigured -> errorMsg = "Please try again."
             }
         }

@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.security.FaceBiometricMatcher
+import com.example.security.FaceDescriptor
+import com.example.security.FaceIdTemplate
 import com.example.security.SecretVaultManager
 import com.example.security.VaultAuthResult
 import com.example.security.VaultCredentialStore
@@ -68,12 +71,12 @@ class SecretVaultTest {
         assertEquals(VaultAuthResult.Success, manager.setupOrUpdateVaultLock(VaultLockType.PIN, "4321"))
         manager.lockAll()
 
-        repeat(4) {
+        repeat(3) {
             val res = manager.unlockVault("1111")
             assertTrue("Expected WrongCredential on attempt ${it + 1}", res is VaultAuthResult.WrongCredential)
         }
-        val fifth = manager.unlockVault("1111")
-        assertTrue(fifth is VaultAuthResult.LockedOut)
+        val fourth = manager.unlockVault("1111")
+        assertTrue(fourth is VaultAuthResult.LockedOut)
 
         // Even the correct PIN is blocked during cooldown
         assertTrue(manager.unlockVault("4321") is VaultAuthResult.LockedOut)
@@ -81,6 +84,86 @@ class SecretVaultTest {
         // After 31 seconds cooldown expires and correct PIN works
         now += 31_000L
         assertEquals(VaultAuthResult.Success, manager.unlockVault("4321"))
+    }
+
+    @Test
+    fun `four wrong attempts hard lock vault when Face ID is enrolled until Face ID unlocks it`() {
+        val store = InMemoryVaultStore()
+        var now = 100_000L
+        val manager = SecretVaultManager(store = store, clockMs = { now }, iterationCount = 1000)
+
+        assertEquals(VaultAuthResult.Success, manager.setupOrUpdateVaultLock(VaultLockType.PIN, "2468"))
+        assertEquals(VaultAuthResult.Success, manager.setupOrUpdateHiddenLock(VaultLockType.PIN, "9753", unlockImmediately = false))
+
+        val sample = FaceDescriptor(
+            geometric = FloatArray(FaceBiometricMatcher.GEOMETRIC_DIM) { i -> 0.5f + i * 0.02f },
+            appearance = FloatArray(FaceBiometricMatcher.APPEARANCE_DIM) { i -> if (i % 2 == 0) 0.125f else -0.125f }
+        )
+        val template = FaceBiometricMatcher.buildTemplate(List(8) { sample }, nowMs = now)
+        assertNotNull(template)
+        manager.saveFaceIdTemplate(template!!)
+        assertTrue(manager.state.value.isFaceIdConfigured)
+        assertFalse(manager.state.value.isHardLocked)
+
+        manager.lockAll()
+
+        // First 3 wrong attempts return WrongCredential
+        repeat(3) {
+            val res = manager.unlockVault("0000", inputType = VaultLockType.PIN)
+            assertTrue("Expected WrongCredential on attempt ${it + 1}", res is VaultAuthResult.WrongCredential)
+            assertFalse(manager.state.value.isHardLocked)
+        }
+
+        // 4th wrong attempt triggers persistent HardLocked
+        val fourth = manager.unlockVault("0000", inputType = VaultLockType.PIN)
+        assertTrue(fourth is VaultAuthResult.HardLocked)
+        assertTrue(manager.state.value.isHardLocked)
+
+        // Even after waiting hours, BOTH Password 1 and Password 2 remain blocked
+        now += 3_600_000L
+        assertTrue(manager.unlockVault("2468", inputType = VaultLockType.PIN) is VaultAuthResult.HardLocked)
+        assertTrue(manager.unlockVault("9753", inputType = VaultLockType.PIN) is VaultAuthResult.HardLocked)
+
+        // Face ID recovery clears hard-lock and unlocks normal Vault ONLY (Hidden Section stays locked)
+        assertEquals(VaultAuthResult.Success, manager.unlockVaultByFaceId())
+        assertFalse(manager.state.value.isHardLocked)
+        assertTrue(manager.state.value.isVaultUnlocked)
+        assertFalse(manager.state.value.isHiddenUnlocked)
+
+        // Removing Face ID clears any hard-lock state safely
+        manager.lockAll()
+        repeat(4) { manager.unlockVault("0000", inputType = VaultLockType.PIN) }
+        assertTrue(manager.state.value.isHardLocked)
+        manager.removeFaceIdTemplate()
+        assertFalse(manager.state.value.isFaceIdConfigured)
+        assertFalse(manager.state.value.isHardLocked)
+    }
+
+    @Test
+    fun `face biometric template serializes cleanly and rejects differing descriptors`() {
+        val baseGeo = FloatArray(FaceBiometricMatcher.GEOMETRIC_DIM) { i -> 0.4f + i * 0.03f }
+        val baseApp = FloatArray(FaceBiometricMatcher.APPEARANCE_DIM) { i -> if (i < 32) 0.125f else -0.125f }
+        val enrolled = FaceBiometricMatcher.buildTemplate(
+            samples = List(8) { FaceDescriptor(baseGeo.copyOf(), baseApp.copyOf()) },
+            nowMs = 123_456L
+        )
+        assertNotNull(enrolled)
+
+        // JSON round-trip
+        val decoded = FaceIdTemplate.fromJson(enrolled!!.toJson())
+        assertNotNull(decoded)
+        assertEquals(8, decoded!!.sampleCount)
+        assertEquals(123_456L, decoded.enrolledAtMs)
+
+        // Identical live descriptor matches
+        val matchScore = FaceBiometricMatcher.compare(decoded, FaceDescriptor(baseGeo.copyOf(), baseApp.copyOf()))
+        assertTrue(matchScore.isMatch)
+
+        // Significantly different descriptor is rejected
+        val otherGeo = FloatArray(FaceBiometricMatcher.GEOMETRIC_DIM) { i -> 1.4f - i * 0.04f }
+        val otherApp = FloatArray(FaceBiometricMatcher.APPEARANCE_DIM) { i -> if (i < 32) -0.125f else 0.125f }
+        val rejectScore = FaceBiometricMatcher.compare(decoded, FaceDescriptor(otherGeo, otherApp))
+        assertFalse(rejectScore.isMatch)
     }
 
     @Test
